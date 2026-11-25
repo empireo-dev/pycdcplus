@@ -2254,7 +2254,12 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     stack.pop();
                     PycRef<ASTNode> name = new ASTName(code->getCellVar(mod, operand));
 
-                    if (value.type() == ASTNode::NODE_CHAINSTORE) {
+                    if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                        value.type() == ASTNode::NODE_NAME &&
+                        stack.top().type() == ASTNode::NODE_IMPORT) {
+                        // nxscriptpp: bind function-scope from-import names.
+                        stack.top().cast<ASTImport>()->add_store(new ASTStore(value, name));
+                    } else if (value.type() == ASTNode::NODE_CHAINSTORE) {
                         append_to_chain_store(value, name, stack, curblock);
                     } else {
                         curblock->append(new ASTStore(value, name));
@@ -2318,6 +2323,11 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                                    && !curblock->inited()) {
                         curblock.cast<ASTWithBlock>()->setExpr(value);
                         curblock.cast<ASTWithBlock>()->setVar(name);
+                    } else if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                        value.type() == ASTNode::NODE_NAME &&
+                        stack.top().type() == ASTNode::NODE_IMPORT) {
+                        // nxscriptpp: bind function-scope from-import names.
+                        stack.top().cast<ASTImport>()->add_store(new ASTStore(value, name));
                     } else if (value.type() == ASTNode::NODE_CHAINSTORE) {
                         append_to_chain_store(value, name, stack, curblock);
                     } else {
@@ -2357,7 +2367,12 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 } else {
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
-                    if (value.type() == ASTNode::NODE_CHAINSTORE) {
+                    if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                        value.type() == ASTNode::NODE_NAME &&
+                        stack.top().type() == ASTNode::NODE_IMPORT) {
+                        // nxscriptpp: bind function-scope from-import names.
+                        stack.top().cast<ASTImport>()->add_store(new ASTStore(value, name));
+                    } else if (value.type() == ASTNode::NODE_CHAINSTORE) {
                         append_to_chain_store(value, name, stack, curblock);
                     } else {
                         curblock->append(new ASTStore(value, name));
