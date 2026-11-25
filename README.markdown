@@ -1,3 +1,60 @@
+# pycdcplus
+
+An independently maintained fork of [zrax/pycdc](https://github.com/zrax/pycdc),
+with source-level decompiler repairs originally developed for nxscriptpp.
+The upstream Git history, GPLv3 license and author credits are retained below.
+
+The initial migration on 2026-11-25 starts at upstream commit
+`b4289760970dbc399684f1e155ec6d1ea1cc787e`. Fifteen separate commits reproduce the
+previously tested source transformations; see [PATCHES.md](PATCHES.md).
+Python 2.7 behavioral repairs retain their version guards. This fork does not
+claim complete decompilation of every supported bytecode version.
+
+## Build
+
+Requires CMake 3.12+, a C++17 compiler and standard library with floating-point
+`to_chars` / `from_chars` support. No Python interpreter is needed for the native
+library or command-line tools. A Python 3 interpreter enables the inherited
+upstream token-comparison `check` target.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 1
+```
+
+Both `pycdc` and `pycdas` are built by default for standalone builds. When embedded
+through `add_subdirectory` / FetchContent, only the static library is built by
+default. Override `PYCDCPLUS_BUILD_TOOLS` to choose explicitly.
+
+```cmake
+add_subdirectory(path/to/pycdcplus)
+target_link_libraries(your_app PRIVATE Pycdc::Pycdc)
+```
+
+`pycdc_embed` is the concrete static-library target; `pycxx` remains a CMake alias
+for consumers of the upstream target name. Build flags and include directories
+are scoped to targets. `PYCDCPLUS_WARNINGS_AS_ERRORS` optionally enables strict
+warnings. The existing block/stack debugging options remain available.
+
+## Embedding contract
+
+The library includes the marshal loader, opcode tables, AST builder and source
+renderer. `PycModule::loadFromData(PycData&)` accepts an in-memory pyc reader;
+`decompyle(module.code(), &module, output_stream)` writes source to a stream.
+Invalid/truncated reads and checked AST block failures throw C++ exceptions.
+
+Calls within a process must be serialized. Decompiler state is process-global:
+call `reset_decompiler_state()` before and after each decompilation, including
+exceptional exits (an RAII guard is appropriate). Keep each module and its reader
+alive for the call and recreate module data per input. Native crashes still
+require process isolation; these changes do not make arbitrary malformed input safe.
+
+Decompilation does not itself prove correctness. The nxscriptpp consumer retains
+its compile/verify/fallback pipeline and corpus audits in its own repository.
+The standalone CLI does not perform that verification.
+
+## Upstream documentation and credits
+
 # Decompyle++ 
 ***A Python Byte-code Disassembler/Decompiler***
 
