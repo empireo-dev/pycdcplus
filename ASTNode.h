@@ -315,8 +315,12 @@ class ASTImport : public ASTNode {
 public:
     typedef std::list<PycRef<ASTStore>> list_t;
 
-    ASTImport(PycRef<ASTNode> name, PycRef<ASTNode> fromlist)
-        : ASTNode(NODE_IMPORT), m_name(std::move(name)), m_fromlist(std::move(fromlist)) { }
+    // nxscriptpp: retain the relative import level independently of the name.
+    ASTImport(PycRef<ASTNode> name, PycRef<ASTNode> fromlist, int level = 0)
+        : ASTNode(NODE_IMPORT), m_name(std::move(name)), m_fromlist(std::move(fromlist)),
+          m_level(level) { }
+
+    int level() const { return m_level; }
 
     PycRef<ASTNode> name() const { return m_name; }
     list_t stores() const { return m_stores; }
@@ -329,6 +333,7 @@ private:
     list_t m_stores;
 
     PycRef<ASTNode> m_fromlist;
+    int m_level;
 };
 
 

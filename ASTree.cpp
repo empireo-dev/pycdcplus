@@ -1109,9 +1109,24 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             } else {
                 PycRef<ASTNode> fromlist = stack.top();
                 stack.pop();
-                if (mod->verCompare(2, 5) >= 0)
-                    stack.pop();    // Level -- we don't care
-                stack.push(new ASTImport(new ASTName(code->getName(operand)), fromlist));
+                int level = 0;
+                if (mod->verCompare(2, 5) >= 0) {
+                    // nxscriptpp: preserve Python 2.7 explicit relative imports.
+                    const auto level_node = stack.top();
+                    stack.pop();
+                    if (mod->majorVer() == 2 && mod->minorVer() == 7) {
+                        if (level_node.type() != ASTNode::NODE_OBJECT ||
+                            level_node.cast<ASTObject>()->object().type() != PycObject::TYPE_INT)
+                            throw std::runtime_error("invalid Python 2.7 import level");
+                        level = level_node.cast<ASTObject>()->object().cast<PycInt>()->value();
+                        if (level < -1)
+                            throw std::runtime_error("invalid Python 2.7 import level");
+                        if (level > 0 && (fromlist.type() != ASTNode::NODE_OBJECT ||
+                            fromlist.cast<ASTObject>()->object() == Pyc_None))
+                            throw std::runtime_error("unsupported relative import without from-list");
+                    }
+                }
+                stack.push(new ASTImport(new ASTName(code->getName(operand)), fromlist, level));
             }
             break;
         case Pyc::IMPORT_FROM_A:
@@ -3301,6 +3316,8 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 ASTImport::list_t stores = import->stores();
 
                 pyc_output << "from ";
+                for (int level = import->level(); level > 0; --level)
+                    pyc_output << '.';
                 if (import->name().type() == ASTNode::NODE_IMPORT)
                     print_src(import->name().cast<ASTImport>()->name(), mod, pyc_output);
                 else
@@ -3510,6 +3527,8 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     PycRef<PycObject> fromlist = import->fromlist().cast<ASTObject>()->object();
                     if (fromlist != Pyc_None) {
                         pyc_output << "from ";
+                        for (int level = import->level(); level > 0; --level)
+                            pyc_output << '.';
                         if (import->name().type() == ASTNode::NODE_IMPORT)
                             print_src(import->name().cast<ASTImport>()->name(), mod, pyc_output);
                         else
