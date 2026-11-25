@@ -123,11 +123,13 @@ static bool bind_store_target(PycModule* mod, const PycRef<ASTBlock>& block,
 
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
-                                 bool generator_expression = false,
+                                 bool hidden_comprehension = false,
                                  unsigned generator_depth = 0)
 {
     if (generator_depth > 64)
         throw std::runtime_error("generator expression nesting limit exceeded");
+    const bool generator_expression = hidden_comprehension && code->name()->isEqual("<genexpr>");
+    const bool set_comprehension = hidden_comprehension && code->name()->isEqual("<setcomp>");
     PycRef<ASTComprehension> generator;
     unsigned outer_loads = 0;
     PycBuffer source(code->code()->value(), code->code()->length());
@@ -689,7 +691,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                     func.type() == ASTNode::NODE_FUNCTION) {
                     const auto child = func.cast<ASTFunction>()->code().cast<ASTObject>()->object().cast<PycCode>();
-                    if (child->name()->isEqual("<genexpr>")) {
+                    if (child->name()->isEqual("<genexpr>") || child->name()->isEqual("<setcomp>")) {
                         if (pparamList.size() != 1 || !kwparamList.empty() ||
                             child->argCount() != 1 || !child->getLocal(0)->isEqual(".0") ||
                             !func.cast<ASTFunction>()->defargs().empty() ||
@@ -1107,7 +1109,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         end *= sizeof(uint16_t); // // BPO-27129
                     end += pos;
                     comprehension = strcmp(code->name()->value(), "<listcomp>") == 0;
-                } else if (generator_expression) {
+                } else if (hidden_comprehension) {
                     end = pos + operand;
                     comprehension = true;
                 } else {
@@ -1480,7 +1482,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             comprehension_alternatives.pop_back();
                         }
                     }
-                    if (generator_expression || (mod->verCompare(2, 7) == 0 && offs == loop->start())) {
+                    if (hidden_comprehension || (mod->verCompare(2, 7) == 0 && offs == loop->start())) {
                         if (offs != loop->start())
                             throw std::runtime_error("unsupported generator filter edge");
                         if (neg)
@@ -1760,6 +1762,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
             }
             break;
+        case Pyc::SET_ADD_A:
+            {
+                if (!set_comprehension || generator || curblock->blktype() != ASTBlock::BLK_FOR ||
+                    !curblock.cast<ASTIterBlock>()->isComprehension() || operand <= 1 ||
+                    static_cast<std::size_t>(operand) != blocks.size() || stack.get_size() != 2 ||
+                    stack.top(2).type() != ASTNode::NODE_SET || !stack.top(2).cast<ASTSet>()->values().empty())
+                    throw std::runtime_error("unsupported set comprehension insertion");
+                auto value = StackPopTop(stack);
+                stack.pop();
+                generator = new ASTComprehension(value, false, true);
+                stack.push(generator.cast<ASTNode>());
+            }
+            break;
         case Pyc::SET_UPDATE_A:
             {
                 PycRef<ASTNode> rhs = stack.top();
@@ -1865,7 +1880,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             if (mod->verCompare(1, 3) < 0)
                 stack.push(new ASTName(code->getName(operand)));
             else
-                if (generator_expression && operand == 0) {
+                if (hidden_comprehension && operand == 0) {
                     if (++outer_loads != 1)
                         throw std::runtime_error("reused generator outer iterator");
                     stack.push(outer_iter);
@@ -3069,14 +3084,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
     if (!comprehension_alternatives.empty())
         throw std::runtime_error("unclosed comprehension filter");
-    if (generator_expression) {
+    if (hidden_comprehension) {
         if (!generator || generator->generators().empty() || outer_loads != 1 ||
             blocks.size() != 1 || !stack_hist.empty() || !value_conditions.empty() ||
             defblock->nodes().size() != 1 || defblock->nodes().front().type() != ASTNode::NODE_RETURN)
             throw std::runtime_error("unsupported generator expression body");
         const auto terminal = defblock->nodes().front().cast<ASTReturn>();
-        if (terminal->rettype() != ASTReturn::RETURN || terminal->value() != nullptr ||
-            stack.get_size() != 1 || !stack.top().isIdent(generator.cast<ASTNode>()))
+        const bool valid_exit = generator_expression
+            ? terminal->value() == nullptr && stack.get_size() == 1 && stack.top().isIdent(generator.cast<ASTNode>())
+            : stack.empty() && terminal->value().isIdent(generator.cast<ASTNode>());
+        if (terminal->rettype() != ASTReturn::RETURN || !valid_exit)
             throw std::runtime_error("unsupported generator expression exit");
         for (const auto& loop : generator->generators())
             if (!loop->nodes().empty() || !loop->index())
@@ -3451,7 +3468,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
         {
             PycRef<ASTComprehension> comp = node.cast<ASTComprehension>();
 
-            pyc_output << (comp->get_is_generator() ? "(" : "[ ");
+            pyc_output << (comp->get_is_generator() ? "(" : comp->get_is_set() ? "{" : "[ ");
             print_src(comp->result(), mod, pyc_output);
 
             for (const auto& gen : comp->generators()) {
@@ -3464,7 +3481,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     print_src(gen->condition(), mod, pyc_output);
                 }
             }
-            pyc_output << (comp->get_is_generator() ? ")" : " ]");
+            pyc_output << (comp->get_is_generator() ? ")" : comp->get_is_set() ? "}" : " ]");
         }
         break;
     case ASTNode::NODE_MAP:

@@ -653,10 +653,11 @@ class ASTComprehension : public ASTNode {
 public:
     typedef std::list<PycRef<ASTIterBlock>> generator_t;
 
-    ASTComprehension(PycRef<ASTNode> result, bool generator = false)
-        : ASTNode(NODE_COMPREHENSION), m_result(std::move(result)), _generator(generator) { }
+    ASTComprehension(PycRef<ASTNode> result, bool generator = false, bool set = false)
+        : ASTNode(NODE_COMPREHENSION), m_result(std::move(result)), _generator(generator), _set(set) { }
 
     bool get_is_generator() const { return _generator; }
+    bool get_is_set() const { return _set; }
 
     PycRef<ASTNode> result() const { return m_result; }
     generator_t generators() const { return m_generators; }
@@ -669,6 +670,7 @@ private:
     PycRef<ASTNode> m_result;
     generator_t m_generators;
     bool _generator;
+    bool _set;
 
 };
 
