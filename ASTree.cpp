@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <cstdint>
 #include <stdexcept>
@@ -3850,7 +3851,22 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
         {
             print_primary(node.cast<ASTSubscr>()->name(), mod, pyc_output);
             pyc_output << "[";
-            print_src(node.cast<ASTSubscr>()->key(), mod, pyc_output);
+            auto key = node.cast<ASTSubscr>()->key();
+            const auto tuple = key.try_cast<ASTTuple>();
+            const auto items = tuple ? tuple->values() : ASTTuple::value_t{};
+            if (std::any_of(items.begin(), items.end(),
+                                    [](const auto& item) { return item.type() == ASTNode::NODE_SLICE; })) {
+                // Extended slice components are only legal directly inside brackets.
+                bool first = true;
+                for (const auto& item : items) {
+                    if (!first) pyc_output << ", ";
+                    print_src(item, mod, pyc_output);
+                    first = false;
+                }
+                if (items.size() == 1) pyc_output << ',';
+            } else {
+                print_src(key, mod, pyc_output);
+            }
             pyc_output << "]";
         }
         break;
