@@ -3094,12 +3094,11 @@ static int cmp_prec(PycRef<ASTNode> parent, PycRef<ASTNode> child)
             return unChild->op() - parent.cast<ASTUnary>()->op();
         }
     } else if (child.type() == ASTNode::NODE_COMPARE) {
-        PycRef<ASTCompare> cmpChild = child.cast<ASTCompare>();
         if (parent.type() == ASTNode::NODE_BINARY)
             return (parent.cast<ASTBinary>()->op() == ASTBinary::BIN_LOG_AND ||
                     parent.cast<ASTBinary>()->op() == ASTBinary::BIN_LOG_OR) ? -1 : 1;
         else if (parent.type() == ASTNode::NODE_COMPARE)
-            return cmpChild->op() - parent.cast<ASTCompare>()->op();
+            return 1; // Unparenthesized comparisons become a comparison chain.
         else if (parent.type() == ASTNode::NODE_UNARY)
             return (parent.cast<ASTUnary>()->op() == ASTUnary::UN_NOT) ? -1 : 1;
     }
