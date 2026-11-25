@@ -640,7 +640,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         PycRef<ASTNode> fun_code = param.cast<ASTFunction>()->code();
                         PycRef<PycCode> code_src = fun_code.cast<ASTObject>()->object().cast<PycCode>();
                         PycRef<PycString> function_name = code_src->name();
-                        if (function_name->isEqual("<lambda>")) {
+                        if (function_name->isEqual("<lambda>") ||
+                            (mod->verCompare(2, 7) == 0 && pparams == 1 && kwparamList.empty())) {
                             pparamList.push_front(param);
                         } else {
                             // Decorator used
@@ -3672,19 +3673,25 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     decorators.push_back(call->func());
                     declaration = call->pparams().front();
                 }
+                const auto binding = dest.cast<ASTName>()->name()->strValue();
+                bool same_declaration = false;
                 if (declaration.type() == ASTNode::NODE_CLASS) {
                     auto name = declaration.cast<ASTClass>()->name();
-                    if (name.type() == ASTNode::NODE_OBJECT &&
-                        name.cast<ASTObject>()->object().cast<PycString>()->strValue() == dest.cast<ASTName>()->name()->strValue()) {
-                        for (const auto& decorator : decorators) {
-                            pyc_output << "\n";
-                            start_line(cur_indent, pyc_output);
-                            pyc_output << "@";
-                            print_src(decorator, mod, pyc_output);
-                        }
-                        print_src(new ASTStore(declaration, dest), mod, pyc_output);
-                        break;
+                    same_declaration = name.type() == ASTNode::NODE_OBJECT &&
+                        name.cast<ASTObject>()->object().cast<PycString>()->strValue() == binding;
+                } else if (declaration.type() == ASTNode::NODE_FUNCTION) {
+                    auto code = declaration.cast<ASTFunction>()->code().cast<ASTObject>()->object().cast<PycCode>();
+                    same_declaration = code->name()->strValue() == binding;
+                }
+                if (same_declaration) {
+                    for (const auto& decorator : decorators) {
+                        pyc_output << "\n";
+                        start_line(cur_indent, pyc_output);
+                        pyc_output << "@";
+                        print_src(decorator, mod, pyc_output);
                     }
+                    print_src(new ASTStore(declaration, dest), mod, pyc_output);
+                    break;
                 }
             }
 
