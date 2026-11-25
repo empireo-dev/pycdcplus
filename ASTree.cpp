@@ -3132,6 +3132,17 @@ static void print_ordered(PycRef<ASTNode> parent, PycRef<ASTNode> child,
     }
 }
 
+// Calls and indexing require an atom or a preceding primary expression.
+static void print_primary(PycRef<ASTNode> value, PycModule* mod, std::ostream& out)
+{
+    const bool group = value.type() == ASTNode::NODE_UNARY || value.type() == ASTNode::NODE_COMPARE ||
+        value.type() == ASTNode::NODE_TERNARY ||
+        (value.type() == ASTNode::NODE_BINARY && value.cast<ASTBinary>()->op() != ASTBinary::BIN_ATTR);
+    if (group) out << '(';
+    print_src(value, mod, out);
+    if (group) out << ')';
+}
+
 static void start_line(int indent, std::ostream& pyc_output)
 {
     if (inLambda)
@@ -3231,7 +3242,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
     case ASTNode::NODE_CALL:
         {
             PycRef<ASTCall> call = node.cast<ASTCall>();
-            print_src(call->func(), mod, pyc_output);
+            print_primary(call->func(), mod, pyc_output);
             pyc_output << "(";
             bool first = true;
             for (const auto& param : call->pparams()) {
@@ -3830,7 +3841,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
         break;
     case ASTNode::NODE_SUBSCR:
         {
-            print_src(node.cast<ASTSubscr>()->name(), mod, pyc_output);
+            print_primary(node.cast<ASTSubscr>()->name(), mod, pyc_output);
             pyc_output << "[";
             print_src(node.cast<ASTSubscr>()->key(), mod, pyc_output);
             pyc_output << "]";
