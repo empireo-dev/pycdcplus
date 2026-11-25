@@ -73,6 +73,20 @@ static void CheckIfExpr(FastStack& stack, PycRef<ASTBlock> curblock)
     stack.push(new ASTTernary(std::move(if_block), std::move(if_expr), std::move(else_expr)));
 }
 
+// Checked AST block operations: reconstruction failure selects the fallback.
+static PycRef<ASTBlock>& nxscriptpp_checked_block_top(std::stack<PycRef<ASTBlock>>& frames)
+{
+    if (frames.empty())
+        throw std::runtime_error("pycdc AST block stack is empty");
+    return frames.top();
+}
+static void nxscriptpp_checked_block_pop(std::stack<PycRef<ASTBlock>>& frames)
+{
+    if (frames.empty())
+        throw std::runtime_error("pycdc AST block stack underflow");
+    frames.pop();
+}
+
 PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
 {
     PycBuffer source(code->code()->value(), code->code()->length());
@@ -129,13 +143,13 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 } else {
                     PycRef<ASTBlock> next = new ASTContainerBlock(0, entry.target);
                     blocks.push(next.cast<ASTBlock>());
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
                 }
 
                 stack_hist.push(stack);
                 PycRef<ASTBlock> tryblock = new ASTBlock(ASTBlock::BLK_TRY, entry.target, true);
                 blocks.push(tryblock.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
                 next_exception_entry++;
             }
         }
@@ -144,8 +158,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 && curblock->end() == pos
                 && blocks.size() > 1) {
             PycRef<ASTBlock> prev = curblock;
-            blocks.pop();
-            curblock = blocks.top();
+            nxscriptpp_checked_block_pop(blocks);
+            curblock = nxscriptpp_checked_block_top(blocks);
 
             if (curblock->blktype() == ASTBlock::BLK_CONTAINER
                     && curblock.cast<ASTContainerBlock>()->hasExcept()) {
@@ -160,7 +174,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 PycRef<ASTBlock> except = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, NULL, false);
                 except->init();
                 blocks.push(except);
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
             } else {
                 blocks.push(prev);
                 curblock = prev;
@@ -171,8 +185,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 && curblock->end() == pos
                 && blocks.size() > 1) {
             PycRef<ASTBlock> prev = curblock;
-            blocks.pop();
-            curblock = blocks.top();
+            nxscriptpp_checked_block_pop(blocks);
+            curblock = nxscriptpp_checked_block_top(blocks);
 
             if (!stack_hist.empty()) {
                 stack = stack_hist.top();
@@ -186,8 +200,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             if (curblock->blktype() == ASTBlock::BLK_CONTAINER
                     && !curblock.cast<ASTContainerBlock>()->hasFinally()) {
                 PycRef<ASTBlock> cont = curblock;
-                blocks.pop();
-                curblock = blocks.top();
+                nxscriptpp_checked_block_pop(blocks);
+                curblock = nxscriptpp_checked_block_top(blocks);
                 curblock->append(cont.cast<ASTNode>());
             }
         }
@@ -202,7 +216,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             stack_hist.push(stack);
             PycRef<ASTBlock> tryblock = new ASTBlock(ASTBlock::BLK_TRY, curblock->end(), true);
             blocks.push(tryblock);
-            curblock = blocks.top();
+            curblock = nxscriptpp_checked_block_top(blocks);
         } else if (else_pop
                 && opcode != Pyc::JUMP_FORWARD_A
                 && opcode != Pyc::JUMP_IF_FALSE_A
@@ -230,12 +244,12 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     if (!stack_hist.empty())
                         stack_hist.pop();
                 }
-                blocks.pop();
+                nxscriptpp_checked_block_pop(blocks);
 
                 if (blocks.empty())
                     break;
 
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
                 curblock->append(prev.cast<ASTNode>());
 
                 prev = curblock;
@@ -894,23 +908,23 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 bool isFinally = false;
                 if (curblock->blktype() == ASTBlock::BLK_FINALLY) {
                     PycRef<ASTBlock> final = curblock;
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
 
                     stack = stack_hist.top();
                     stack_hist.pop();
 
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(final.cast<ASTNode>());
                     isFinally = true;
                 } else if (curblock->blktype() == ASTBlock::BLK_EXCEPT) {
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
                     PycRef<ASTBlock> prev = curblock;
 
                     bool isUninitAsyncFor = false;
-                    if (blocks.top()->blktype() == ASTBlock::BLK_CONTAINER) {
-                        auto container = blocks.top();
-                        blocks.pop();
-                        auto asyncForBlock = blocks.top();
+                    if (nxscriptpp_checked_block_top(blocks)->blktype() == ASTBlock::BLK_CONTAINER) {
+                        auto container = nxscriptpp_checked_block_top(blocks);
+                        nxscriptpp_checked_block_pop(blocks);
+                        auto asyncForBlock = nxscriptpp_checked_block_top(blocks);
                         isUninitAsyncFor = asyncForBlock->blktype() == ASTBlock::BLK_ASYNCFOR && !asyncForBlock->inited();
                         if (isUninitAsyncFor) {
                             auto tryBlock = container->nodes().front().cast<ASTBlock>();
@@ -920,7 +934,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                                     asyncForBlock.cast<ASTIterBlock>()->setIndex(store->dest());
                                 }
                             }
-                            curblock = blocks.top();
+                            curblock = nxscriptpp_checked_block_top(blocks);
                             stack = stack_hist.top();
                             stack_hist.pop();
                             if (!curblock->inited())
@@ -932,17 +946,17 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
 
                     if (!isUninitAsyncFor) {
                         if (curblock->size() != 0) {
-                            blocks.top()->append(curblock.cast<ASTNode>());
+                            nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
                         }
 
-                        curblock = blocks.top();
+                        curblock = nxscriptpp_checked_block_top(blocks);
 
                         /* Turn it into an else statement. */
                         if (curblock->end() != pos || curblock.cast<ASTContainerBlock>()->hasFinally()) {
                             PycRef<ASTBlock> elseblk = new ASTBlock(ASTBlock::BLK_ELSE, prev->end());
                             elseblk->init();
                             blocks.push(elseblk);
-                            curblock = blocks.top();
+                            curblock = nxscriptpp_checked_block_top(blocks);
                         }
                         else {
                             stack = stack_hist.top();
@@ -956,8 +970,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     PycRef<ASTContainerBlock> cont = curblock.cast<ASTContainerBlock>();
                     if (!cont->hasFinally() || isFinally) {
                         /* If there's no finally block, pop the container. */
-                        blocks.pop();
-                        curblock = blocks.top();
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
                         curblock->append(cont.cast<ASTNode>());
                     }
                 }
@@ -1001,10 +1015,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     end += pos;
                     comprehension = strcmp(code->name()->value(), "<listcomp>") == 0;
                 } else {
-                    PycRef<ASTBlock> top = blocks.top();
+                    PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
                     end = top->end(); // block end position from SETUP_LOOP
                     if (top->blktype() == ASTBlock::BLK_WHILE) {
-                        blocks.pop();
+                        nxscriptpp_checked_block_pop(blocks);
                     } else {
                         comprehension = true;
                     }
@@ -1013,7 +1027,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 PycRef<ASTIterBlock> forblk = new ASTIterBlock(ASTBlock::BLK_FOR, curpos, end, iter);
                 forblk->setComprehension(comprehension);
                 blocks.push(forblk.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
 
                 stack.push(NULL);
             }
@@ -1026,16 +1040,16 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 stack.pop();
 
                 bool comprehension = false;
-                PycRef<ASTBlock> top = blocks.top();
+                PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
                 if (top->blktype() == ASTBlock::BLK_WHILE) {
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
                 } else {
                     comprehension = true;
                 }
                 PycRef<ASTIterBlock> forblk = new ASTIterBlock(ASTBlock::BLK_FOR, curpos, top->end(), iter);
                 forblk->setComprehension(comprehension);
                 blocks.push(forblk.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
 
                 /* Python Docs say:
                       "push the sequence, the incremented counter,
@@ -1051,12 +1065,12 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 PycRef<ASTNode> iter = stack.top(); // Iterable
                 stack.pop();
 
-                PycRef<ASTBlock> top = blocks.top();
+                PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
                 if (top->blktype() == ASTBlock::BLK_WHILE) {
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
                     PycRef<ASTIterBlock> forblk = new ASTIterBlock(ASTBlock::BLK_ASYNCFOR, curpos, top->end(), iter);
                     blocks.push(forblk.cast<ASTBlock>());
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     stack.push(nullptr);
                 } else {
                      fprintf(stderr, "Unsupported use of GET_AITER outside of SETUP_LOOP\n");
@@ -1181,8 +1195,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     if (curblock->blktype() == ASTBlock::BLK_EXCEPT
                             && curblock.cast<ASTCondBlock>()->cond() == NULL) {
                         except_end = curblock->end();
-                        blocks.pop();
-                        curblock = blocks.top();
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
 
                         stack_hist.pop();
                     }
@@ -1191,15 +1205,15 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
                            && curblock->size() == 0) {
                     /* Collapse into elif statement */
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
                     stack = stack_hist.top();
                     stack_hist.pop();
                     ifblk = new ASTCondBlock(ASTBlock::BLK_ELIF, offs, cond, neg);
                 } else if (curblock->size() == 0 && !curblock->inited()
                            && curblock->blktype() == ASTBlock::BLK_WHILE) {
                     /* The condition for a while loop */
-                    PycRef<ASTBlock> top = blocks.top();
-                    blocks.pop();
+                    PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
+                    nxscriptpp_checked_block_pop(blocks);
                     ifblk = new ASTCondBlock(top->blktype(), offs, cond, neg);
 
                     /* We don't store the stack for loops! Pop it! */
@@ -1211,7 +1225,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     PycRef<ASTNode> newcond;
                     PycRef<ASTCondBlock> top = curblock.cast<ASTCondBlock>();
                     PycRef<ASTNode> cond1 = top->cond();
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
 
                     if (curblock->blktype() == ASTBlock::BLK_WHILE) {
                         stack_hist.pop();
@@ -1249,7 +1263,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     ifblk->init(popped);
 
                 blocks.push(ifblk.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
             }
             break;
         case Pyc::JUMP_ABSOLUTE_A:
@@ -1278,8 +1292,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                             }
 
                             PycRef<ASTBlock> tmp = curblock;
-                            blocks.pop();
-                            curblock = blocks.top();
+                            nxscriptpp_checked_block_pop(blocks);
+                            curblock = nxscriptpp_checked_block_top(blocks);
                             if (should_add_for_block) {
                                 curblock->append(tmp.cast<ASTNode>());
                             }
@@ -1288,15 +1302,15 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         stack = stack_hist.top();
                         stack_hist.pop();
 
-                        blocks.pop();
-                        blocks.top()->append(curblock.cast<ASTNode>());
-                        curblock = blocks.top();
+                        nxscriptpp_checked_block_pop(blocks);
+                        nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
+                        curblock = nxscriptpp_checked_block_top(blocks);
 
                         if (curblock->blktype() == ASTBlock::BLK_CONTAINER
                                 && !curblock.cast<ASTContainerBlock>()->hasFinally()) {
-                            blocks.pop();
-                            blocks.top()->append(curblock.cast<ASTNode>());
-                            curblock = blocks.top();
+                            nxscriptpp_checked_block_pop(blocks);
+                            nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
+                            curblock = nxscriptpp_checked_block_top(blocks);
                         }
                     } else {
                         curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
@@ -1313,7 +1327,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         PycRef<ASTBlock> except = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, NULL, false);
                         except->init();
                         blocks.push(except);
-                        curblock = blocks.top();
+                        curblock = nxscriptpp_checked_block_top(blocks);
                     }
                     break;
                 }
@@ -1330,16 +1344,16 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 bool push = true;
 
                 do {
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
 
-                    blocks.top()->append(prev.cast<ASTNode>());
+                    nxscriptpp_checked_block_top(blocks)->append(prev.cast<ASTNode>());
 
                     if (prev->blktype() == ASTBlock::BLK_IF
                             || prev->blktype() == ASTBlock::BLK_ELIF) {
                         if (push) {
                             stack_hist.push(stack);
                         }
-                        PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE, blocks.top()->end());
+                        PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE, nxscriptpp_checked_block_top(blocks)->end());
                         if (prev->inited() == ASTCondBlock::PRE_POPPED) {
                             next->init(ASTCondBlock::PRE_POPPED);
                         }
@@ -1350,14 +1364,14 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         if (push) {
                             stack_hist.push(stack);
                         }
-                        PycRef<ASTBlock> next = new ASTCondBlock(ASTBlock::BLK_EXCEPT, blocks.top()->end(), NULL, false);
+                        PycRef<ASTBlock> next = new ASTCondBlock(ASTBlock::BLK_EXCEPT, nxscriptpp_checked_block_top(blocks)->end(), NULL, false);
                         next->init();
 
                         blocks.push(next.cast<ASTBlock>());
                         prev = nil;
                     } else if (prev->blktype() == ASTBlock::BLK_ELSE) {
                         /* Special case */
-                        prev = blocks.top();
+                        prev = nxscriptpp_checked_block_top(blocks);
                         if (!push) {
                             stack = stack_hist.top();
                             stack_hist.pop();
@@ -1369,7 +1383,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
 
                 } while (prev != nil);
 
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
             }
             break;
         case Pyc::JUMP_FORWARD_A:
@@ -1388,7 +1402,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         PycRef<ASTBlock> except = new ASTCondBlock(ASTBlock::BLK_EXCEPT, pos+offs, NULL, false);
                         except->init();
                         blocks.push(except);
-                        curblock = blocks.top();
+                        curblock = nxscriptpp_checked_block_top(blocks);
                     }
                     break;
                 }
@@ -1404,10 +1418,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 bool push = true;
 
                 do {
-                    blocks.pop();
+                    nxscriptpp_checked_block_pop(blocks);
 
                     if (!blocks.empty())
-                        blocks.top()->append(prev.cast<ASTNode>());
+                        nxscriptpp_checked_block_top(blocks)->append(prev.cast<ASTNode>());
 
                     if (prev->blktype() == ASTBlock::BLK_IF
                             || prev->blktype() == ASTBlock::BLK_ELIF) {
@@ -1442,7 +1456,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         prev = nil;
                     } else if (prev->blktype() == ASTBlock::BLK_ELSE) {
                         /* Special case */
-                        prev = blocks.top();
+                        prev = nxscriptpp_checked_block_top(blocks);
                         if (!push) {
                             stack = stack_hist.top();
                             stack_hist.pop();
@@ -1461,8 +1475,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                             stack_hist.pop();
                         }
 
-                        if (blocks.top()->blktype() == ASTBlock::BLK_CONTAINER) {
-                            PycRef<ASTContainerBlock> cont = blocks.top().cast<ASTContainerBlock>();
+                        if (nxscriptpp_checked_block_top(blocks)->blktype() == ASTBlock::BLK_CONTAINER) {
+                            PycRef<ASTContainerBlock> cont = nxscriptpp_checked_block_top(blocks).cast<ASTContainerBlock>();
                             if (cont->hasExcept()) {
                                 if (push) {
                                     stack_hist.push(stack);
@@ -1483,7 +1497,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 } while (prev != nil);
 
                 if (!blocks.empty()) {
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     if (curblock->blktype() == ASTBlock::BLK_EXCEPT)
                         curblock->setEnd(pos+offs);
                 }
@@ -1725,10 +1739,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     }
                 }
                 PycRef<ASTBlock> tmp = curblock;
-                blocks.pop();
+                nxscriptpp_checked_block_pop(blocks);
 
                 if (!blocks.empty())
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
 
                 if (!(tmp->blktype() == ASTBlock::BLK_ELSE
                         && tmp->nodes().size() == 0)) {
@@ -1740,7 +1754,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
 
                     PycRef<ASTBlock> blkelse = new ASTBlock(ASTBlock::BLK_ELSE, tmp->end());
                     blocks.push(blkelse);
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
                 }
 
                 if (curblock->blktype() == ASTBlock::BLK_TRY
@@ -1751,8 +1765,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     stack_hist.pop();
 
                     tmp = curblock;
-                    blocks.pop();
-                    curblock = blocks.top();
+                    nxscriptpp_checked_block_pop(blocks);
+                    curblock = nxscriptpp_checked_block_top(blocks);
 
                     if (!(tmp->blktype() == ASTBlock::BLK_ELSE
                             && tmp->nodes().size() == 0)) {
@@ -1766,8 +1780,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     if (tmp->blktype() == ASTBlock::BLK_ELSE && !cont->hasFinally()) {
 
                         /* Pop the container */
-                        blocks.pop();
-                        curblock = blocks.top();
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
                         curblock->append(cont.cast<ASTNode>());
 
                     } else if ((tmp->blktype() == ASTBlock::BLK_ELSE && cont->hasFinally())
@@ -1778,15 +1792,15 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
 
                         PycRef<ASTBlock> final = new ASTBlock(ASTBlock::BLK_FINALLY, 0, true);
                         blocks.push(final);
-                        curblock = blocks.top();
+                        curblock = nxscriptpp_checked_block_top(blocks);
                     }
                 }
 
                 if ((curblock->blktype() == ASTBlock::BLK_FOR || curblock->blktype() == ASTBlock::BLK_ASYNCFOR)
                         && curblock->end() == pos) {
-                    blocks.pop();
-                    blocks.top()->append(curblock.cast<ASTNode>());
-                    curblock = blocks.top();
+                    nxscriptpp_checked_block_pop(blocks);
+                    nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
+                    curblock = nxscriptpp_checked_block_top(blocks);
                 }
             }
             break;
@@ -1821,10 +1835,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                    the for loop by pycdas is not correct, it is off by
                    some small amount. */
                 if (curblock->blktype() == ASTBlock::BLK_FOR) {
-                    PycRef<ASTBlock> prev = blocks.top();
-                    blocks.pop();
+                    PycRef<ASTBlock> prev = nxscriptpp_checked_block_top(blocks);
+                    nxscriptpp_checked_block_pop(blocks);
 
-                    curblock = blocks.top();
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(prev.cast<ASTNode>());
                 }
                 else {
@@ -1941,8 +1955,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     stack_hist.pop();
 
                     PycRef<ASTBlock> prev = curblock;
-                    blocks.pop();
-                    curblock = blocks.top();
+                    nxscriptpp_checked_block_pop(blocks);
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(prev.cast<ASTNode>());
                 }
             }
@@ -1966,8 +1980,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     stack_hist.pop();
 
                     PycRef<ASTBlock> prev = curblock;
-                    blocks.pop();
-                    curblock = blocks.top();
+                    nxscriptpp_checked_block_pop(blocks);
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(prev.cast<ASTNode>());
 
                     bc_next(source, mod, opcode, operand, pos);
@@ -2038,7 +2052,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             {
                 PycRef<ASTBlock> withblock = new ASTWithBlock(pos+operand);
                 blocks.push(withblock);
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
             }
             break;
         case Pyc::BEFORE_WITH:
@@ -2059,8 +2073,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 if (curblock->blktype() == ASTBlock::BLK_WITH
                         && curblock->end() == curpos) {
                     PycRef<ASTBlock> with = curblock;
-                    blocks.pop();
-                    curblock = blocks.top();
+                    nxscriptpp_checked_block_pop(blocks);
+                    curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(with.cast<ASTNode>());
                 }
                 else {
@@ -2084,7 +2098,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 stack_hist.push(stack);
                 PycRef<ASTBlock> tryblock = new ASTBlock(ASTBlock::BLK_TRY, pos+operand, true);
                 blocks.push(tryblock.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
 
                 need_try = false;
             }
@@ -2093,7 +2107,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             {
                 PycRef<ASTBlock> next = new ASTContainerBlock(pos+operand);
                 blocks.push(next.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
 
                 need_try = true;
             }
@@ -2102,7 +2116,7 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             {
                 PycRef<ASTBlock> next = new ASTCondBlock(ASTBlock::BLK_WHILE, pos+operand, NULL, false);
                 blocks.push(next.cast<ASTBlock>());
-                curblock = blocks.top();
+                curblock = nxscriptpp_checked_block_top(blocks);
             }
             break;
         case Pyc::SLICE_0:
@@ -2732,10 +2746,10 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
         fputs("Warning: block stack is not empty!\n", stderr);
 
         while (blocks.size() > 1) {
-            PycRef<ASTBlock> tmp = blocks.top();
-            blocks.pop();
+            PycRef<ASTBlock> tmp = nxscriptpp_checked_block_top(blocks);
+            nxscriptpp_checked_block_pop(blocks);
 
-            blocks.top()->append(tmp.cast<ASTNode>());
+            nxscriptpp_checked_block_top(blocks)->append(tmp.cast<ASTNode>());
         }
     }
 
