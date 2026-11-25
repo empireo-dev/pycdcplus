@@ -155,6 +155,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         ASTBinary::BinOp operation;
     };
     std::vector<ValueCondition> value_conditions;
+    struct ComprehensionAlternative {
+        PycRef<ASTIterBlock> loop;
+        int body;
+        PycRef<ASTNode> left;
+    };
+    std::vector<ComprehensionAlternative> comprehension_alternatives;
     std::vector<PycExceptionTableEntry> exception_entries;
     size_t next_exception_entry = 0;
 
@@ -1451,6 +1457,29 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             && mod->verCompare(2, 7) >= 0) {
                     /* Comprehension condition */
                     const auto loop = curblock.cast<ASTIterBlock>();
+                    if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED) {
+                        const bool pending = !comprehension_alternatives.empty() &&
+                            comprehension_alternatives.back().loop.isIdent(loop);
+                        if (neg && offs > pos && offs < code->code()->length()) {
+                            if (pending) {
+                                auto& alternative = comprehension_alternatives.back();
+                                if (alternative.body != offs)
+                                    throw std::runtime_error("unsupported comprehension filter branches");
+                                alternative.left = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
+                            } else {
+                                comprehension_alternatives.push_back({loop, offs, cond});
+                            }
+                            stack_hist.pop();
+                            break;
+                        }
+                        if (pending) {
+                            const auto& alternative = comprehension_alternatives.back();
+                            if (neg || offs != loop->start() || pos != alternative.body)
+                                throw std::runtime_error("unsupported comprehension filter join");
+                            cond = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
+                            comprehension_alternatives.pop_back();
+                        }
+                    }
                     if (generator_expression || (mod->verCompare(2, 7) == 0 && offs == loop->start())) {
                         if (offs != loop->start())
                             throw std::runtime_error("unsupported generator filter edge");
@@ -3038,6 +3067,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                  && (curblock->end() == pos);
     }
 
+    if (!comprehension_alternatives.empty())
+        throw std::runtime_error("unclosed comprehension filter");
     if (generator_expression) {
         if (!generator || generator->generators().empty() || outer_loads != 1 ||
             blocks.size() != 1 || !stack_hist.empty() || !value_conditions.empty() ||
