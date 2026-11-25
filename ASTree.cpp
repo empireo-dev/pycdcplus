@@ -3903,7 +3903,12 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
             PycRef<ASTObject> retObj = ret->value().try_cast<ASTObject>();
             if (ret->value() == NULL || ret->value().type() == ASTNode::NODE_LOCALS ||
                     (retObj && retObj->object().type() == PycObject::TYPE_NONE)) {
-                clean->removeLast();  // Always an extraneous return statement
+                const bool lambda_none = mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                    code->name()->isEqual("<lambda>") && clean->nodes().size() == 1 &&
+                    ret->rettype() == ASTReturn::RETURN &&
+                    (ret->value() == NULL || (retObj && retObj->object().type() == PycObject::TYPE_NONE));
+                if (!lambda_none)
+                    clean->removeLast();  // Implicit function return, but a lambda needs its value.
             }
         }
     }
