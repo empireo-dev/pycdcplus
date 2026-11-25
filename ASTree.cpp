@@ -3007,8 +3007,6 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         throw std::runtime_error("unclosed value condition");
 
     if (stack_hist.size()) {
-        fputs("Warning: Stack history is not empty!\n", stderr);
-
         while (stack_hist.size()) {
             stack_hist.pop();
         }
