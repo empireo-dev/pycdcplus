@@ -1585,7 +1585,8 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
             stack.push(new ASTLoadBuildClass(new PycObject()));
             break;
         case Pyc::LOAD_CLOSURE_A:
-            /* Ignore this */
+            if (mod->majorVer() == 2 && mod->minorVer() == 7)
+                stack.push(new ASTName(code->getCellVar(mod, operand)));
             break;
         case Pyc::LOAD_CONST_A:
             {
@@ -1661,6 +1662,21 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     stack.pop();
                 }
 
+                // nxscriptpp: Python 2.7 closure stack; cells precede defaults.
+                if (mod->majorVer() == 2 && mod->minorVer() == 7 && opcode == Pyc::MAKE_CLOSURE_A) {
+                    auto cells = stack.top();
+                    if (!cells || cells->type() != ASTNode::NODE_TUPLE)
+                        throw std::runtime_error("invalid Python 2.7 closure tuple");
+                    auto child = fun_code.cast<ASTObject>()->object().cast<PycCode>();
+                    const auto& values = cells.cast<ASTTuple>()->values();
+                    if (values.size() != static_cast<size_t>(child->freeVars()->size()))
+                        throw std::runtime_error("invalid Python 2.7 closure count");
+                    for (size_t i = 0; i < values.size(); ++i)
+                        if (!values[i] || values[i]->type() != ASTNode::NODE_NAME ||
+                            values[i].cast<ASTName>()->name()->strValue() != child->freeVars()->get(i).cast<PycString>()->strValue())
+                            throw std::runtime_error("unsupported Python 2.7 closure binding");
+                    stack.pop();
+                }
                 ASTFunction::defarg_t defArgs, kwDefArgs;
                 const int defCount = operand & 0xFF;
                 const int kwDefCount = (operand >> 8) & 0xFF;
