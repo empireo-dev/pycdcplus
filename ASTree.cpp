@@ -1866,7 +1866,9 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 }
 
                 if (curblock->nodes().size() &&
-                        curblock->nodes().back().type() == ASTNode::NODE_KEYWORD) {
+                        curblock->nodes().back().type() == ASTNode::NODE_KEYWORD &&
+                        !(mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                          curblock->nodes().back().cast<ASTKeyword>()->key() == ASTKeyword::KW_BREAK)) {
                     curblock->removeLast();
                 }
 
