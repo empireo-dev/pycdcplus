@@ -112,6 +112,12 @@ static bool bind_store_target(PycModule* mod, const PycRef<ASTBlock>& block,
         block.cast<ASTIterBlock>()->setIndex(target);
         return true;
     }
+    if (block->blktype() == ASTBlock::BLK_WITH) {
+        const auto with = block.cast<ASTWithBlock>();
+        with->setExpr(value);
+        with->setVar(target);
+        return true;
+    }
     return false;
 }
 
@@ -2512,7 +2518,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         PycRef<ASTNode> seq = stack.top();
                         stack.pop();
 
-                        if (curblock->blktype() == ASTBlock::BLK_FOR
+                        if (curblock->blktype() == ASTBlock::BLK_WITH &&
+                            bind_store_target(mod, curblock, seq, tup)) {
+                            // Unpack the context manager result in the with header.
+                        } else if (curblock->blktype() == ASTBlock::BLK_FOR
                                 && !curblock->inited()) {
                             PycRef<ASTTuple> tuple = tup.try_cast<ASTTuple>();
                             if (tuple != NULL)
@@ -2577,7 +2586,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         PycRef<ASTNode> seq = stack.top();
                         stack.pop();
 
-                        if (curblock->blktype() == ASTBlock::BLK_FOR
+                        if (curblock->blktype() == ASTBlock::BLK_WITH &&
+                            bind_store_target(mod, curblock, seq, tup)) {
+                            // Unpack the context manager result in the with header.
+                        } else if (curblock->blktype() == ASTBlock::BLK_FOR
                                 && !curblock->inited()) {
                             PycRef<ASTTuple> tuple = tup.try_cast<ASTTuple>();
                             if (tuple != NULL)
@@ -2625,7 +2637,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         PycRef<ASTNode> seq = stack.top();
                         stack.pop();
 
-                        if (curblock->blktype() == ASTBlock::BLK_FOR
+                        if (curblock->blktype() == ASTBlock::BLK_WITH &&
+                            bind_store_target(mod, curblock, seq, tup)) {
+                            // Unpack the context manager result in the with header.
+                        } else if (curblock->blktype() == ASTBlock::BLK_FOR
                                 && !curblock->inited()) {
                             PycRef<ASTTuple> tuple = tup.try_cast<ASTTuple>();
                             if (tuple != NULL)
