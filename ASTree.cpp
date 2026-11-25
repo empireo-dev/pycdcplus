@@ -103,6 +103,18 @@ static bool nxscriptpp_branch_reaches_body(PycBuffer source, PycModule* mod,
            (opcode == Pyc::JUMP_FORWARD_A && int64_t(pos) + operand == target);
 }
 
+static bool bind_store_target(PycModule* mod, const PycRef<ASTBlock>& block,
+                              const PycRef<ASTNode>& value, const PycRef<ASTNode>& target)
+{
+    if (mod->verCompare(2, 7) != 0 || block->inited())
+        return false;
+    if (block->blktype() == ASTBlock::BLK_FOR) {
+        block.cast<ASTIterBlock>()->setIndex(target);
+        return true;
+    }
+    return false;
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool generator_expression = false,
@@ -2413,7 +2425,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         stack.pop();
                         PycRef<ASTNode> seq = stack.top();
                         stack.pop();
-                        if (seq.type() == ASTNode::NODE_CHAINSTORE) {
+                        if (bind_store_target(mod, curblock, seq, tup)) {
+                            // The assignment belongs in the loop header.
+                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
                             append_to_chain_store(seq, tup, stack, curblock);
                         } else {
                             curblock->append(new ASTStore(seq, tup));
@@ -2425,6 +2439,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
                     PycRef<ASTNode> attr = new ASTBinary(name, new ASTName(code->getName(operand)), ASTBinary::BIN_ATTR);
+                    if (bind_store_target(mod, curblock, value, attr)) break;
                     if (value.type() == ASTNode::NODE_CHAINSTORE) {
                         append_to_chain_store(value, attr, stack, curblock);
                     } else {
@@ -2449,7 +2464,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         PycRef<ASTNode> seq = stack.top();
                         stack.pop();
 
-                        if (seq.type() == ASTNode::NODE_CHAINSTORE) {
+                        if (bind_store_target(mod, curblock, seq, tup)) {
+                            // The assignment belongs in the loop header.
+                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
                             append_to_chain_store(seq, tup, stack, curblock);
                         } else {
                             curblock->append(new ASTStore(seq, tup));
@@ -2460,6 +2477,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     stack.pop();
                     PycRef<ASTNode> name = new ASTName(code->getCellVar(mod, operand));
 
+                    if (bind_store_target(mod, curblock, value, name)) break;
                     if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                         value.type() == ASTNode::NODE_NAME &&
                         stack.top().type() == ASTNode::NODE_IMPORT) {
@@ -2545,6 +2563,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::STORE_GLOBAL_A:
             {
                 PycRef<ASTNode> name = new ASTName(code->getName(operand));
+                code->markGlobal(name.cast<ASTName>()->name());
 
                 if (unpack) {
                     PycRef<ASTNode> tup = stack.top();
@@ -2564,6 +2583,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             if (tuple != NULL)
                                 tuple->setRequireParens(false);
                             curblock.cast<ASTIterBlock>()->setIndex(tup);
+                        } else if (bind_store_target(mod, curblock, seq, tup)) {
+                            // The assignment belongs in the loop header.
                         } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
                             append_to_chain_store(seq, tup, stack, curblock);
                         } else {
@@ -2573,6 +2594,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 } else {
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
+                    if (bind_store_target(mod, curblock, value, name)) break;
                     if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                         value.type() == ASTNode::NODE_NAME &&
                         stack.top().type() == ASTNode::NODE_IMPORT) {
@@ -2585,8 +2607,6 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                 }
 
-                /* Mark the global as used */
-                code->markGlobal(name.cast<ASTName>()->name());
             }
             break;
         case Pyc::STORE_NAME_A:
@@ -2664,7 +2684,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
 
-                curblock->append(new ASTStore(value, new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE0))));
+                PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE0));
+                if (!bind_store_target(mod, curblock, value, target))
+                    curblock->append(new ASTStore(value, target));
             }
             break;
         case Pyc::STORE_SLICE_1:
@@ -2676,7 +2698,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
 
-                curblock->append(new ASTStore(value, new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE1, upper))));
+                PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE1, upper));
+                if (!bind_store_target(mod, curblock, value, target))
+                    curblock->append(new ASTStore(value, target));
             }
             break;
         case Pyc::STORE_SLICE_2:
@@ -2688,7 +2712,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
 
-                curblock->append(new ASTStore(value, new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE2, NULL, lower))));
+                PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE2, NULL, lower));
+                if (!bind_store_target(mod, curblock, value, target))
+                    curblock->append(new ASTStore(value, target));
             }
             break;
         case Pyc::STORE_SLICE_3:
@@ -2702,7 +2728,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
 
-                curblock->append(new ASTStore(value, new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE3, upper, lower))));
+                PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE3, upper, lower));
+                if (!bind_store_target(mod, curblock, value, target))
+                    curblock->append(new ASTStore(value, target));
             }
             break;
         case Pyc::STORE_SUBSCR:
@@ -2725,7 +2753,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         stack.pop();
                         PycRef<ASTNode> seq = stack.top();
                         stack.pop();
-                        if (seq.type() == ASTNode::NODE_CHAINSTORE) {
+                        if (bind_store_target(mod, curblock, seq, tup)) {
+                            // The assignment belongs in the loop header.
+                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
                             append_to_chain_store(seq, tup, stack, curblock);
                         } else {
                             curblock->append(new ASTStore(seq, tup));
@@ -2738,6 +2768,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     stack.pop();
                     PycRef<ASTNode> src = stack.top();
                     stack.pop();
+
+                    if (bind_store_target(mod, curblock, src, new ASTSubscr(dest, subscr))) break;
 
                     // If variable annotations are enabled, we'll need to check for them here.
                     // Python handles a varaible annotation by setting:
