@@ -87,6 +87,21 @@ static void nxscriptpp_checked_block_pop(std::stack<PycRef<ASTBlock>>& frames)
     frames.pop();
 }
 
+// Python 2.7 can thread a condition directly to a continue/forward jump's
+// destination instead of the jump instruction at the start of the body.
+static bool nxscriptpp_branch_reaches_body(PycBuffer source, PycModule* mod,
+                                           int pos, int target)
+{
+    if (target == pos)
+        return true;
+    if (source.atEof())
+        return false;
+    int opcode, operand;
+    bc_next(source, mod, opcode, operand, pos);
+    return (opcode == Pyc::JUMP_ABSOLUTE_A && operand == target) ||
+           (opcode == Pyc::JUMP_FORWARD_A && int64_t(pos) + operand == target);
+}
+
 PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
 {
     PycBuffer source(code->code()->value(), code->code()->length());
@@ -1234,6 +1249,12 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     /* We don't store the stack for loops! Pop it! */
                     stack_hist.pop();
                 } else if (curblock->size() == 0 && curblock->end() <= offs
+                           // Only combine tested conditions when their actual edges meet.
+                           && (!(mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                                 popped == ASTCondBlock::PRE_POPPED &&
+                                 curblock->inited() == ASTCondBlock::PRE_POPPED) ||
+                               curblock->end() == offs ||
+                               nxscriptpp_branch_reaches_body(source, mod, pos, curblock->end()))
                            && (curblock->blktype() == ASTBlock::BLK_IF
                            || curblock->blktype() == ASTBlock::BLK_ELIF
                            || curblock->blktype() == ASTBlock::BLK_WHILE)) {
@@ -1251,7 +1272,23 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         stack_hist.push(s_top);
                     }
 
-                    if (curblock->end() == offs
+                    const bool tested_conditions = mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                        popped == ASTCondBlock::PRE_POPPED && top->inited() == ASTCondBlock::PRE_POPPED;
+                    if (tested_conditions) {
+                        const bool conjunction = top->end() == offs;
+                        if (conjunction && top->negative() && neg) {
+                            // Two true edges to the same target: retain not (a or b).
+                            newcond = new ASTBinary(cond1, cond, ASTBinary::BIN_LOG_OR);
+                        } else {
+                            if (conjunction ? top->negative() : !top->negative())
+                                cond1 = new ASTUnary(cond1, ASTUnary::UN_NOT);
+                            if (neg)
+                                cond = new ASTUnary(cond, ASTUnary::UN_NOT);
+                            newcond = new ASTBinary(cond1, cond,
+                                conjunction ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR);
+                            neg = false;
+                        }
+                    } else if (curblock->end() == offs
                             || (curblock->end() == curpos && !top->negative())) {
                         /* if blah and blah */
                         newcond = new ASTBinary(cond1, cond, ASTBinary::BIN_LOG_AND);
@@ -1260,6 +1297,41 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                         newcond = new ASTBinary(cond1, cond, ASTBinary::BIN_LOG_OR);
                     }
                     ifblk = new ASTCondBlock(top->blktype(), offs, newcond, neg);
+                    ifblk->set_join(top->get_join());
+                    // Fold a surrounding common-false edge, e.g. a and (b or c).
+                    while (tested_conditions && !blocks.empty()) {
+                        const auto parent = nxscriptpp_checked_block_top(blocks);
+                        if (parent->size() != 0 || parent->end() != offs ||
+                            parent->inited() != ASTCondBlock::PRE_POPPED ||
+                            (parent->blktype() != ASTBlock::BLK_IF &&
+                             parent->blktype() != ASTBlock::BLK_ELIF &&
+                             parent->blktype() != ASTBlock::BLK_WHILE))
+                            break;
+                        const auto outer = parent.cast<ASTCondBlock>();
+                        auto left = outer->cond();
+                        if (outer->negative())
+                            left = new ASTUnary(left, ASTUnary::UN_NOT);
+                        if (neg) {
+                            newcond = new ASTUnary(newcond, ASTUnary::UN_NOT);
+                            neg = false;
+                        }
+                        newcond = new ASTBinary(left, newcond, ASTBinary::BIN_LOG_AND);
+                        if (parent->blktype() == ASTBlock::BLK_WHILE) {
+                            if (stack_hist.empty())
+                                throw std::runtime_error("invalid loop condition stack history");
+                            stack_hist.pop();
+                        } else {
+                            if (stack_hist.size() < 2)
+                                throw std::runtime_error("invalid condition stack history");
+                            const auto current = stack_hist.top();
+                            stack_hist.pop();
+                            stack_hist.pop();
+                            stack_hist.push(current);
+                        }
+                        nxscriptpp_checked_block_pop(blocks);
+                        ifblk = new ASTCondBlock(outer->blktype(), offs, newcond, false);
+                        ifblk->set_join(outer->get_join());
+                    }
                 } else if (curblock->blktype() == ASTBlock::BLK_FOR
                             && curblock.cast<ASTIterBlock>()->isComprehension()
                             && mod->verCompare(2, 7) >= 0) {

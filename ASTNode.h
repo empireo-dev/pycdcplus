@@ -582,10 +582,14 @@ public:
 
     PycRef<ASTNode> cond() const { return m_cond; }
     bool negative() const { return m_negative; }
+    int get_join() const { return _join; }
+    void set_join(int join) { _join = join; }
 
 private:
     PycRef<ASTNode> m_cond;
     bool m_negative;
+    // Common exit of an elif chain, distinct from the next false branch.
+    int _join = 0;
 };
 
 
