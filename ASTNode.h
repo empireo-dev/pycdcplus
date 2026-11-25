@@ -658,6 +658,9 @@ public:
 
     bool get_is_generator() const { return _generator; }
     bool get_is_set() const { return _set; }
+    bool get_is_dict() const { return _dict; }
+    PycRef<ASTNode> get_key() const { return _key; }
+    void set_key(PycRef<ASTNode> key) { _key = std::move(key); _dict = true; }
 
     PycRef<ASTNode> result() const { return m_result; }
     generator_t generators() const { return m_generators; }
@@ -671,6 +674,8 @@ private:
     generator_t m_generators;
     bool _generator;
     bool _set;
+    bool _dict = false;
+    PycRef<ASTNode> _key;
 
 };
 

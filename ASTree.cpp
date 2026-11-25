@@ -130,6 +130,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         throw std::runtime_error("generator expression nesting limit exceeded");
     const bool generator_expression = hidden_comprehension && code->name()->isEqual("<genexpr>");
     const bool set_comprehension = hidden_comprehension && code->name()->isEqual("<setcomp>");
+    const bool dict_comprehension = hidden_comprehension && code->name()->isEqual("<dictcomp>");
     PycRef<ASTComprehension> generator;
     unsigned outer_loads = 0;
     PycBuffer source(code->code()->value(), code->code()->length());
@@ -691,7 +692,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                     func.type() == ASTNode::NODE_FUNCTION) {
                     const auto child = func.cast<ASTFunction>()->code().cast<ASTObject>()->object().cast<PycCode>();
-                    if (child->name()->isEqual("<genexpr>") || child->name()->isEqual("<setcomp>")) {
+                    if (child->name()->isEqual("<genexpr>") || child->name()->isEqual("<setcomp>") ||
+                        child->name()->isEqual("<dictcomp>")) {
                         if (pparamList.size() != 1 || !kwparamList.empty() ||
                             child->argCount() != 1 || !child->getLocal(0)->isEqual(".0") ||
                             !func.cast<ASTFunction>()->defargs().empty() ||
@@ -1760,6 +1762,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 } else {
                     stack.push(new ASTSubscr(list, value)); /* Total hack */
                 }
+            }
+            break;
+        case Pyc::MAP_ADD_A:
+            {
+                if (!dict_comprehension || generator || curblock->blktype() != ASTBlock::BLK_FOR ||
+                    !curblock.cast<ASTIterBlock>()->isComprehension() || operand <= 1 ||
+                    static_cast<std::size_t>(operand) != blocks.size() || stack.get_size() != 3 ||
+                    stack.top(3).type() != ASTNode::NODE_MAP || !stack.top(3).cast<ASTMap>()->values().empty())
+                    throw std::runtime_error("unsupported dict comprehension insertion");
+                // CPython 2.7 evaluates the value first, then the key.
+                auto key = StackPopTop(stack);
+                auto value = StackPopTop(stack);
+                stack.pop();
+                generator = new ASTComprehension(value, false, true);
+                generator->set_key(key);
+                stack.push(generator.cast<ASTNode>());
             }
             break;
         case Pyc::SET_ADD_A:
@@ -3469,6 +3487,10 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             PycRef<ASTComprehension> comp = node.cast<ASTComprehension>();
 
             pyc_output << (comp->get_is_generator() ? "(" : comp->get_is_set() ? "{" : "[ ");
+            if (comp->get_is_dict()) {
+                print_src(comp->get_key(), mod, pyc_output);
+                pyc_output << ": ";
+            }
             print_src(comp->result(), mod, pyc_output);
 
             for (const auto& gen : comp->generators()) {
