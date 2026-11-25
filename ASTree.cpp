@@ -3057,6 +3057,9 @@ static int cmp_prec(PycRef<ASTNode> parent, PycRef<ASTNode> child)
         PycRef<ASTBinary> binChild = child.cast<ASTBinary>();
         if (parent.type() == ASTNode::NODE_BINARY) {
             PycRef<ASTBinary> binParent = parent.cast<ASTBinary>();
+            if (binParent->op() == ASTBinary::BIN_POWER &&
+                binChild->op() == ASTBinary::BIN_POWER && binParent->left().isIdent(child))
+                return 1; // Python exponentiation associates to the right.
             if (binParent->right() == child) {
                 if (binParent->op() == ASTBinary::BIN_SUBTRACT &&
                     binChild->op() == ASTBinary::BIN_ADD)
