@@ -8,4 +8,6 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output);
 
 void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output);
 
+void reset_decompiler_state() noexcept;
+
 #endif

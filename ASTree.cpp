@@ -3687,3 +3687,16 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
 
     code_seen.erase((PycCode *)code);
 }
+
+// nxscriptpp embedding: restore per-script globals between sequential calls,
+// including when a previous decompilation threw before normal cleanup.
+void reset_decompiler_state() noexcept
+{
+    cleanBuild = true;
+    inLambda = false;
+    printDocstringAndGlobals = false;
+    printClassDocstring = true;
+    cur_indent = -1;
+    node_seen.clear();
+    code_seen.clear();
+}
