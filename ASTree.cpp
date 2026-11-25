@@ -1235,10 +1235,14 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
                            && curblock->size() == 0) {
                     /* Collapse into elif statement */
+                    // Keep the common join when else is collapsed into elif.
+                    const int join = curblock->end();
                     nxscriptpp_checked_block_pop(blocks);
                     stack = stack_hist.top();
                     stack_hist.pop();
                     ifblk = new ASTCondBlock(ASTBlock::BLK_ELIF, offs, cond, neg);
+                    if (mod->majorVer() == 2 && mod->minorVer() == 7)
+                        ifblk->set_join(join);
                 } else if (curblock->size() == 0 && !curblock->inited()
                            && curblock->blktype() == ASTBlock::BLK_WHILE) {
                     /* The condition for a while loop */
@@ -2059,7 +2063,24 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 stack.pop();
                 curblock->append(new ASTReturn(value));
 
-                if ((curblock->blktype() == ASTBlock::BLK_IF
+                // A terminal elif still has an alternate path before its join.
+                if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                    curblock->blktype() == ASTBlock::BLK_ELIF &&
+                    curblock->end() == pos &&
+                    curblock.cast<ASTCondBlock>()->get_join() > pos && !stack_hist.empty()) {
+                    const int join = curblock.cast<ASTCondBlock>()->get_join();
+                    stack = stack_hist.top();
+                    stack_hist.pop();
+                    const auto branch = curblock;
+                    nxscriptpp_checked_block_pop(blocks);
+                    curblock = nxscriptpp_checked_block_top(blocks);
+                    curblock->append(branch.cast<ASTNode>());
+                    stack_hist.push(stack);
+                    PycRef<ASTBlock> alternate = new ASTBlock(ASTBlock::BLK_ELSE, join);
+                    alternate->init(ASTCondBlock::PRE_POPPED);
+                    blocks.push(alternate);
+                    curblock = alternate;
+                } else if ((curblock->blktype() == ASTBlock::BLK_IF
                         || curblock->blktype() == ASTBlock::BLK_ELSE)
                         && stack_hist.size()
                         && (mod->verCompare(2, 6) >= 0)) {
