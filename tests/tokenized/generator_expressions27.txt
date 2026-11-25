@@ -1,0 +1,63 @@
+def gen_0 ( xs , a , call ) : <EOL>
+<INDENT>
+return ( x * x for x in xs ) <EOL>
+<OUTDENT>
+def gen_1 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x * x for x in xs ) ) <EOL>
+<OUTDENT>
+def gen_2 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x for x in xs if x ) ) <EOL>
+<OUTDENT>
+def gen_3 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x for x in xs if not x ) ) <EOL>
+<OUTDENT>
+def gen_4 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x for x in xs if x and x > 1 ) ) <EOL>
+<OUTDENT>
+def gen_5 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x * y for x , y in xs ) ) <EOL>
+<OUTDENT>
+def gen_6 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x * y for x in xs for y in xs ) ) <EOL>
+<OUTDENT>
+def gen_7 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( x * a for x in xs ) ) <EOL>
+<OUTDENT>
+def gen_9 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( y for x in xs if x for y in xs if y ) ) <EOL>
+<OUTDENT>
+def gen_10 ( xs , a , call ) : <EOL>
+<INDENT>
+return call ( ( x for x in xs ) , a ) <EOL>
+<OUTDENT>
+def gen_11 ( xs , a , call ) : <EOL>
+<INDENT>
+return call ( value = ( x for x in xs ) ) <EOL>
+<OUTDENT>
+def gen_12 ( xs , a , call ) : <EOL>
+<INDENT>
+return sum ( ( y for y in ( x for x in xs ) ) ) <EOL>
+<OUTDENT>
+def gen_13 ( xs , a , call ) : <EOL>
+<INDENT>
+return ( call ( x ) for x in call ( xs ) ) <EOL>
+<OUTDENT>
+def gen_none_body ( xs , a ) : <EOL>
+<INDENT>
+return ( None for x in xs ) <EOL>
+<OUTDENT>
+def gen_none_iterable ( xs , a ) : <EOL>
+<INDENT>
+return ( x for x in None ) <EOL>
+<OUTDENT>
+def gen_boolean_body ( xs , a ) : <EOL>
+<INDENT>
+return ( x or a for x in xs ) <EOL>
