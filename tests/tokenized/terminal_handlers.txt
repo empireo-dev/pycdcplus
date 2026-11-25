@@ -1,0 +1,99 @@
+def handler_return ( call ) : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+call ( ) <EOL>
+<OUTDENT>
+except ValueError : <EOL>
+<INDENT>
+return 0 <EOL>
+<OUTDENT>
+except Exception : <EOL>
+<INDENT>
+x = 1 <EOL>
+<OUTDENT>
+return 2 <EOL>
+<OUTDENT>
+def handler_raise ( call ) : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+call ( ) <EOL>
+<OUTDENT>
+except ValueError : <EOL>
+<INDENT>
+raise TypeError ( 'bad' ) <EOL>
+<OUTDENT>
+except Exception : <EOL>
+<INDENT>
+return 1 <EOL>
+<OUTDENT>
+return 2 <EOL>
+<OUTDENT>
+def handler_else ( call ) : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+call ( ) <EOL>
+<OUTDENT>
+except ValueError : <EOL>
+<INDENT>
+return 0 <EOL>
+<OUTDENT>
+except Exception : <EOL>
+<INDENT>
+return 1 <EOL>
+<OUTDENT>
+call ( 3 ) <EOL>
+return 2 <EOL>
+<OUTDENT>
+def bare_handler ( call ) : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+call ( ) <EOL>
+<OUTDENT>
+except : <EOL>
+<INDENT>
+return 1 <EOL>
+<OUTDENT>
+return 2 <EOL>
+<OUTDENT>
+def nested ( call ) : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+call ( ) <EOL>
+<OUTDENT>
+except ValueError : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+call ( 1 ) <EOL>
+<OUTDENT>
+except TypeError : <EOL>
+<INDENT>
+return 3 <EOL>
+<OUTDENT>
+return 1 <EOL>
+<OUTDENT>
+return 2 <EOL>
+<OUTDENT>
+def nested_try_return ( call ) : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+result = call ( 0 ) <EOL>
+<OUTDENT>
+except KeyError : <EOL>
+<INDENT>
+try : <EOL>
+<INDENT>
+return call ( 1 ) <EOL>
+<OUTDENT>
+except TypeError : <EOL>
+<INDENT>
+return call ( 2 ) <EOL>
+<OUTDENT>
+<OUTDENT>
+return result ( ) <EOL>

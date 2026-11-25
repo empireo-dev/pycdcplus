@@ -50,3 +50,22 @@ nxscriptpp native compile/verification suites are the integration acceptance che
 
 Further Python 2.7 exception-handler work discussed in upstream PR #578 is a
 future target and is not included in this migration.
+
+## Python 2.7 terminal exception handlers
+
+Close an active except arm when it returns or raises, restoring the saved stack
+for the next handler selection. At END_FINALLY, handle a container whose terminal
+handlers have already been attached, retaining its else region or shared join.
+All behavioral changes are limited to Python 2.7. Existing conditional-return
+lookahead remains unchanged; this patch does not broadly skip dead instructions.
+
+Reference: https://github.com/zrax/pycdc/pull/578 (including its review discussion).
+The implementation adapts the handler-exit and container cases; it does not
+import the PR's entire patch or its broad instruction-consumption loop.
+
+The terminal_handlers fixture covers typed/bare handlers, return, raise, nested
+handlers and an else continuation. Its token expectation flattens an else after
+returning handlers, which native compile/verification confirms is equivalent.
+The compiled fixture is produced by CPython 2.7.3. Seven additional native verifier
+round trips, including finally, are exercised in nxscriptpp's pycdc regression
+suite. Corpus audit results remain in nxscriptpp.

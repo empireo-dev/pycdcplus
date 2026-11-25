@@ -950,6 +950,19 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(final.cast<ASTNode>());
                     isFinally = true;
+                } else if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                           curblock->blktype() == ASTBlock::BLK_CONTAINER) {
+                    // Terminal handlers were already attached at return/raise.
+                    const auto container = curblock.cast<ASTContainerBlock>();
+                    if (container->hasExcept() && (container->end() != pos || container->hasFinally())) {
+                        // The handler's saved stack was consumed at its terminal exit.
+                        // The else region needs its own history entry for normal cleanup.
+                        stack_hist.push(stack);
+                        PycRef<ASTBlock> alternate = new ASTBlock(ASTBlock::BLK_ELSE, container->end());
+                        alternate->init();
+                        blocks.push(alternate);
+                        curblock = alternate;
+                    }
                 } else if (curblock->blktype() == ASTBlock::BLK_EXCEPT) {
                     nxscriptpp_checked_block_pop(blocks);
                     PycRef<ASTBlock> prev = curblock;
@@ -2095,7 +2108,9 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                 curblock->append(new ASTRaise(paramList));
 
                 if ((curblock->blktype() == ASTBlock::BLK_IF
-                        || curblock->blktype() == ASTBlock::BLK_ELSE)
+                        || curblock->blktype() == ASTBlock::BLK_ELSE
+                        || (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                            curblock->blktype() == ASTBlock::BLK_EXCEPT))
                         && stack_hist.size()
                         && (mod->verCompare(2, 6) >= 0)) {
                     stack = stack_hist.top();
@@ -2137,7 +2152,9 @@ PycRef<ASTNode> BuildFromCode(PycRef<PycCode> code, PycModule* mod)
                     blocks.push(alternate);
                     curblock = alternate;
                 } else if ((curblock->blktype() == ASTBlock::BLK_IF
-                        || curblock->blktype() == ASTBlock::BLK_ELSE)
+                        || curblock->blktype() == ASTBlock::BLK_ELSE
+                        || (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                            curblock->blktype() == ASTBlock::BLK_EXCEPT))
                         && stack_hist.size()
                         && (mod->verCompare(2, 6) >= 0)) {
                     stack = stack_hist.top();
