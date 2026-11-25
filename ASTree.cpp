@@ -1451,7 +1451,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             && mod->verCompare(2, 7) >= 0) {
                     /* Comprehension condition */
                     const auto loop = curblock.cast<ASTIterBlock>();
-                    if (generator_expression) {
+                    if (generator_expression || (mod->verCompare(2, 7) == 0 && offs == loop->start())) {
                         if (offs != loop->start())
                             throw std::runtime_error("unsupported generator filter edge");
                         if (neg)
