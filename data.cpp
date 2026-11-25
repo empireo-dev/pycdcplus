@@ -1,3 +1,5 @@
+// nxscriptpp embedding: report read failures with exceptions.
+#include <stdexcept>
 #include "data.h"
 #include <cstring>
 #include <cstdarg>
@@ -55,7 +57,7 @@ int PycFile::getByte()
     int ch = fgetc(m_stream);
     if (ch == EOF) {
         fputs("PycFile::getByte(): Unexpected end of stream\n", stderr);
-        std::exit(1);
+        throw std::runtime_error("truncated pycdc input");
     }
     return ch;
 }
@@ -64,7 +66,7 @@ void PycFile::getBuffer(int bytes, void* buffer)
 {
     if (fread(buffer, 1, bytes, m_stream) != (size_t)bytes) {
         fputs("PycFile::getBuffer(): Unexpected end of stream\n", stderr);
-        std::exit(1);
+        throw std::runtime_error("truncated pycdc input");
     }
 }
 
@@ -74,7 +76,7 @@ int PycBuffer::getByte()
 {
     if (atEof()) {
         fputs("PycBuffer::getByte(): Unexpected end of stream\n", stderr);
-        std::exit(1);
+        throw std::runtime_error("truncated pycdc input");
     }
     int ch = (int)(*(m_buffer + m_pos));
     ++m_pos;
@@ -83,9 +85,9 @@ int PycBuffer::getByte()
 
 void PycBuffer::getBuffer(int bytes, void* buffer)
 {
-    if (m_pos + bytes > m_size) {
+    if (bytes < 0 || m_pos > m_size || bytes > m_size - m_pos) {
         fputs("PycBuffer::getBuffer(): Unexpected end of stream\n", stderr);
-        std::exit(1);
+        throw std::runtime_error("truncated pycdc input");
     }
     if (bytes != 0)
         memcpy(buffer, (m_buffer + m_pos), bytes);
