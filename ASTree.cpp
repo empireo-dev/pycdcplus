@@ -2820,20 +2820,21 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     ASTTuple::value_t vals;
                     stack.push(new ASTTuple(vals));
                 } else {
-                    // Unpack zero values and assign it to top of stack or for loop variable.
-                    // E.g. [] = TOS / for [] in X
-                    ASTTuple::value_t vals;
-                    auto tup = new ASTTuple(vals);
-                    if (curblock->blktype() == ASTBlock::BLK_FOR
-                        && !curblock->inited()) {
-                        tup->setRequireParens(true);
-                        curblock.cast<ASTIterBlock>()->setIndex(tup);
+                    // An empty tuple is illegal as an assignment target in Python 2.7.
+                    PycRef<ASTNode> target;
+                    if (mod->verCompare(2, 7) == 0)
+                        target = new ASTList(ASTList::value_t{});
+                    else
+                        target = new ASTTuple(ASTTuple::value_t{});
+                    if (curblock->blktype() == ASTBlock::BLK_FOR && !curblock->inited()) {
+                        stack.pop();
+                        curblock.cast<ASTIterBlock>()->setIndex(target);
                     } else if (stack.top().type() == ASTNode::NODE_CHAINSTORE) {
                         auto chainStore = stack.top();
                         stack.pop();
-                        append_to_chain_store(chainStore, tup, stack, curblock);
+                        append_to_chain_store(chainStore, target, stack, curblock);
                     } else {
-                        curblock->append(new ASTStore(stack.top(), tup));
+                        curblock->append(new ASTStore(stack.top(), target));
                         stack.pop();
                     }
                 }
