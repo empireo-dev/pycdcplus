@@ -1,3 +1,4 @@
+#include "numeric_render.h"
 #include "pyc_numeric.h"
 #include "bytecode.h"
 #include <stdexcept>
@@ -228,44 +229,27 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
     case PycObject::TYPE_ELLIPSIS:
         pyc_output << "...";
         break;
+    // nxscriptpp: lossless numeric rendering, including legacy marshal forms.
     case PycObject::TYPE_INT:
-        formatted_print(pyc_output, "%d", obj.cast<PycInt>()->value());
+        pyc_output << nxscriptpp_pycdc::integer(obj.cast<PycInt>()->value());
         break;
+    case PycObject::TYPE_INT64:
     case PycObject::TYPE_LONG:
-        formatted_print(pyc_output, "%s", obj.cast<PycLong>()->repr(mod).c_str());
+        pyc_output << obj.cast<PycLong>()->repr(mod);
         break;
     case PycObject::TYPE_FLOAT:
-        formatted_print(pyc_output, "%s", obj.cast<PycFloat>()->value());
+        pyc_output << nxscriptpp_pycdc::real(nxscriptpp_pycdc::parse_float(obj.cast<PycFloat>()->value()));
         break;
     case PycObject::TYPE_COMPLEX:
-        formatted_print(pyc_output, "(%s+%sj)", obj.cast<PycComplex>()->value(),
-                                        obj.cast<PycComplex>()->imag());
+        pyc_output << nxscriptpp_pycdc::complex(
+            nxscriptpp_pycdc::parse_float(obj.cast<PycComplex>()->value()),
+            nxscriptpp_pycdc::parse_float(obj.cast<PycComplex>()->imag()));
         break;
     case PycObject::TYPE_BINARY_FLOAT:
-        {
-            // Wrap any nan/inf values in float('').
-            double value = obj.cast<PycCFloat>()->value();
-            bool is_negative = std::signbit(value);
-            if (std::isnan(value)) {
-                if (is_negative) {
-                    pyc_output << "float('-nan')";
-                } else {
-                    pyc_output << "float('nan')";
-                }
-            } else if (std::isinf(value)) {
-                if (is_negative) {
-                    pyc_output << "float('-inf')";
-                } else {
-                    pyc_output << "float('inf')";
-                }
-            } else {
-                formatted_print(pyc_output, "%g", value);
-            }
-        }
+        pyc_output << nxscriptpp_pycdc::real(obj.cast<PycCFloat>()->value());
         break;
     case PycObject::TYPE_BINARY_COMPLEX:
-        formatted_print(pyc_output, "(%g+%gj)", obj.cast<PycCComplex>()->value(),
-                                        obj.cast<PycCComplex>()->imag());
+        pyc_output << nxscriptpp_pycdc::complex(obj.cast<PycCComplex>()->value(), obj.cast<PycCComplex>()->imag());
         break;
     case PycObject::TYPE_CODE:
     case PycObject::TYPE_CODE2:

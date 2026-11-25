@@ -1,3 +1,4 @@
+#include "numeric_render.h"
 #include "pyc_numeric.h"
 #include "pyc_module.h"
 #include "data.h"
@@ -28,6 +29,7 @@ void PycLong::load(PycData* stream, PycModule*)
         m_size = (hi & 0x80000000) != 0 ? -4 : 4;
     } else {
         m_size = stream->get32();
+        if (m_size == std::numeric_limits<int>::min()) throw std::runtime_error("invalid marshal long length");
         int actualSize = m_size >= 0 ? m_size : -m_size;
         m_value.reserve(actualSize);
         for (int i=0; i<actualSize; i++)
@@ -55,47 +57,10 @@ bool PycLong::isEqual(PycRef<PycObject> obj) const
 
 std::string PycLong::repr(PycModule* mod) const
 {
-    // Longs are printed as hex, since it's easier (and faster) to convert
-    // arbitrary-length integers to a power of two than an arbitrary base
-
-    if (m_size == 0)
-        return (mod->verCompare(3, 0) >= 0) ? "0x0" : "0x0L";
-
-    // Realign to 32 bits, since Python uses only 15
-    std::vector<unsigned> bits;
-    bits.reserve((m_value.size() + 1) / 2);
-    int shift = 0, temp = 0;
-    for (auto bit : m_value) {
-        temp |= unsigned(bit & 0xFFFF) << shift;
-        shift += 15;
-        if (shift >= 32) {
-            bits.push_back(temp);
-            shift -= 32;
-            temp = unsigned(bit & 0xFFFF) >> (15 - shift);
-        }
-    }
-    if (temp)
-        bits.push_back(temp);
-
-    std::string accum;
-    accum.resize(3 + (bits.size() * 8) + 2);
-    char* aptr = &accum[0];
-
-    if (m_size < 0)
-        *aptr++ = '-';
-    *aptr++ = '0';
-    *aptr++ = 'x';
-
-    auto iter = bits.crbegin();
-    aptr += snprintf(aptr, 9, "%X", *iter++);
-    while (iter != bits.rend())
-        aptr += snprintf(aptr, 9, "%08X", *iter++);
-    if (mod->verCompare(3, 0) < 0)
-        *aptr++ = 'L';
-    *aptr = 0;
-    return accum;
+    // nxscriptpp: keep legacy int64 distinct from explicit arbitrary-size longs.
+    if (type() == TYPE_INT64) return nxscriptpp_pycdc::legacy_int64(m_value);
+    return nxscriptpp_pycdc::long_integer(m_value, m_size < 0, mod->verCompare(3, 0) < 0);
 }
-
 
 /* PycFloat */
 void PycFloat::load(PycData* stream, PycModule*)
