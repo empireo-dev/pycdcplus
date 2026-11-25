@@ -4,6 +4,8 @@
 #include "pyc_code.h"
 #include <vector>
 
+class PycData;
+
 enum PycMagic {
     MAGIC_1_0 = 0x00999902,
     MAGIC_1_1 = 0x00999903, /* Also covers 1.2 */
@@ -45,6 +47,7 @@ public:
     PycModule() : m_maj(-1), m_min(-1), m_unicode(false) { }
 
     void loadFromFile(const char* filename);
+    void loadFromData(PycData& input);
     void loadFromMarshalledFile(const char *filename, int major, int minor);
     bool isValid() const { return (m_maj >= 0) && (m_min >= 0); }
 

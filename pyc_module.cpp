@@ -264,3 +264,24 @@ PycRef<PycObject> PycModule::getRef(int ref) const
         throw std::out_of_range("Ref index out of range");
     return m_refs[(size_t)ref];
 }
+
+// nxscriptpp embedding: read a .pyc from an existing memory-backed reader.
+void PycModule::loadFromData(PycData& input)
+{
+    m_code = nullptr;
+    m_interns.clear();
+    m_refs.clear();
+    setVersion(input.get32());
+    if (!isValid())
+        throw std::runtime_error("invalid pycdc bytecode magic");
+    const int flags = verCompare(3, 7) >= 0 ? input.get32() : 0;
+    if (flags & 1) {
+        input.get32();
+        input.get32();
+    } else {
+        input.get32();
+        if (verCompare(3, 3) >= 0)
+            input.get32();
+    }
+    m_code = LoadObject(&input, this).cast<PycCode>();
+}
