@@ -2479,10 +2479,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 if ((curblock->blktype() == ASTBlock::BLK_IF
                         || curblock->blktype() == ASTBlock::BLK_ELSE
-                        || (mod->majorVer() == 2 && mod->minorVer() == 7 &&
+                        || (mod->verCompare(2, 7) == 0 &&
                             curblock->blktype() == ASTBlock::BLK_EXCEPT))
                         && stack_hist.size()
-                        && (mod->verCompare(2, 6) >= 0)) {
+                        && mod->verCompare(2, 6) >= 0
+                        && (mod->verCompare(2, 7) != 0 ||
+                            curblock->blktype() == ASTBlock::BLK_EXCEPT)) {
                     stack = stack_hist.top();
                     stack_hist.pop();
 
