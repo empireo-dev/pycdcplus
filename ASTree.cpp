@@ -3476,7 +3476,20 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
     case ASTNode::NODE_COMPARE:
         {
             PycRef<ASTBinary> bin = node.cast<ASTBinary>();
-            print_ordered(node, bin->left(), mod, pyc_output);
+            if (bin->op() == ASTBinary::BIN_ATTR && node.type() == ASTNode::NODE_BINARY) {
+                const auto left = bin->left();
+                const auto object = left.try_cast<ASTObject>();
+                if (object && (object->object().type() == PycObject::TYPE_INT ||
+                               object->object().type() == PycObject::TYPE_INT64)) {
+                    pyc_output << '(';
+                    print_src(left, mod, pyc_output);
+                    pyc_output << ')';
+                } else {
+                    print_primary(left, mod, pyc_output);
+                }
+            } else {
+                print_ordered(node, bin->left(), mod, pyc_output);
+            }
             pyc_output << bin->op_str();
             print_ordered(node, bin->right(), mod, pyc_output);
             if (node.type() == ASTNode::NODE_COMPARE) {
