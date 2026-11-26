@@ -1930,7 +1930,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (!stack_hist.empty()) {
-                    stack = stack_hist.top();
+                    const bool value_arm = mod->verCompare(2, 7) == 0 && offs > pos &&
+                        curblock->blktype() == ASTBlock::BLK_IF && curblock->end() == pos &&
+                        curblock->inited() == ASTCondBlock::PRE_POPPED && curblock->size() == 0 &&
+                        stack.get_size() == stack_hist.top().get_size() + 1;
+                    if (!value_arm)
+                        stack = stack_hist.top();
                     stack_hist.pop();
                 } else {
                     fprintf(stderr, "Warning: Stack history is empty, something wrong might have happened\n");
@@ -1986,6 +1991,28 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::JUMP_FORWARD_A:
         case Pyc::INSTRUMENTED_JUMP_FORWARD_A:
             {
+                // The inner ternary can finish at the outer true arm's jump.
+                if (mod->verCompare(2, 7) == 0 && operand > 0 &&
+                    curblock->blktype() == ASTBlock::BLK_ELSE && curblock->end() == pos &&
+                    curblock->inited() == ASTCondBlock::PRE_POPPED && curblock->size() == 0 &&
+                    blocks.size() >= 3 && !stack_hist.empty() && stack_hist.top().get_size() > 0 &&
+                    stack.get_size() == stack_hist.top().get_size() + 1) {
+                    const auto alternate = curblock;
+                    nxscriptpp_checked_block_pop(blocks);
+                    const auto parent = nxscriptpp_checked_block_top(blocks);
+                    const auto branch = parent->size() == 0 ? nullptr :
+                        parent->nodes().back().try_cast<ASTCondBlock>();
+                    if (parent->blktype() == ASTBlock::BLK_IF && parent->end() == pos &&
+                        branch && branch->blktype() == ASTBlock::BLK_IF && branch->size() == 0) {
+                        stack_hist.pop();
+                        curblock = parent;
+                        parent->append(alternate.cast<ASTNode>());
+                        CheckIfExpr(stack, parent);
+                    } else {
+                        blocks.push(alternate);
+                    }
+                }
+
                 // The true arm's short circuit can jump straight to the
                 // ternary join. Finish that value before reading the false arm.
                 if (mod->verCompare(2, 7) == 0 && curblock->end() == pos && curblock->size() == 0 &&
