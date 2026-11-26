@@ -17,7 +17,7 @@ public:
         NODE_CONVERT, NODE_KEYWORD, NODE_RAISE, NODE_EXEC, NODE_BLOCK,
         NODE_COMPREHENSION, NODE_LOADBUILDCLASS, NODE_AWAITABLE,
         NODE_FORMATTEDVALUE, NODE_JOINEDSTR, NODE_CONST_MAP,
-        NODE_ANNOTATED_VAR, NODE_CHAINSTORE, NODE_TERNARY,
+        NODE_ANNOTATED_VAR, NODE_CHAINSTORE, NODE_TERNARY, NODE_ASSERT,
         NODE_KW_NAMES_MAP,
 
         // Empty node types
@@ -206,6 +206,18 @@ private:
     PycRef<ASTNode> m_dest;
 };
 
+
+class ASTAssert : public ASTNode {
+public:
+    ASTAssert(PycRef<ASTNode> test, bool has_message, PycRef<ASTNode> message)
+        : ASTNode(NODE_ASSERT), _test(std::move(test)), _message(std::move(message)), _has_message(has_message) { }
+    PycRef<ASTNode> test() const { return _test; }
+    PycRef<ASTNode> message() const { return _message; }
+    bool has_message() const { return _has_message; }
+private:
+    PycRef<ASTNode> _test, _message;
+    bool _has_message;
+};
 
 class ASTReturn : public ASTNode {
 public:

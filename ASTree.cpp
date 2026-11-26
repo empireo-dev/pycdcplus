@@ -131,6 +131,21 @@ static bool bind_store_target(PycModule* mod, const PycRef<ASTBlock>& block,
     return false;
 }
 
+static PycRef<ASTNode> negate_test(PycRef<ASTNode> value, unsigned depth = 0)
+{
+    if (depth == 64)
+        throw std::runtime_error("assertion condition nesting limit");
+    if (value.type() == ASTNode::NODE_UNARY && value.cast<ASTUnary>()->op() == ASTUnary::UN_NOT)
+        return value.cast<ASTUnary>()->operand();
+    if (value.type() == ASTNode::NODE_BINARY) {
+        const auto bin = value.cast<ASTBinary>();
+        if (bin->op() == ASTBinary::BIN_LOG_AND || bin->op() == ASTBinary::BIN_LOG_OR)
+            return new ASTBinary(negate_test(bin->left(), depth + 1), negate_test(bin->right(), depth + 1),
+                bin->op() == ASTBinary::BIN_LOG_AND ? ASTBinary::BIN_LOG_OR : ASTBinary::BIN_LOG_AND);
+    }
+    return new ASTUnary(value, ASTUnary::UN_NOT);
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool hidden_comprehension = false,
@@ -2423,6 +2438,24 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     paramList.push_front(stack.top());
                     stack.pop();
                 }
+                if (mod->verCompare(2, 7) == 0 && operand == 1 && curblock->blktype() == ASTBlock::BLK_IF &&
+                    curblock->size() == 0 && curblock->end() == pos && !stack_hist.empty()) {
+                    const auto raised = paramList.front();
+                    auto constructor = raised;
+                    const auto call = raised.try_cast<ASTCall>();
+                    if (call && call->pparams().size() == 1 && call->kwparams().empty() && !call->hasVar() && !call->hasKW())
+                        constructor = call->func();
+                    if (constructor.type() == ASTNode::NODE_NAME && constructor.cast<ASTName>()->name()->isEqual("AssertionError")) {
+                        const auto branch = curblock.cast<ASTCondBlock>();
+                        const auto condition = branch->negative() ? branch->cond() : negate_test(branch->cond());
+                        stack = stack_hist.top();
+                        stack_hist.pop();
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
+                        curblock->append(new ASTAssert(condition, call != nullptr, call ? call->pparams().front() : nullptr));
+                        break;
+                    }
+                }
                 curblock->append(new ASTRaise(paramList));
 
                 if ((curblock->blktype() == ASTBlock::BLK_IF
@@ -3732,6 +3765,17 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             }
             if (!node.cast<ASTPrint>()->eol())
                 pyc_output << ",";
+        }
+        break;
+    case ASTNode::NODE_ASSERT:
+        {
+            const auto statement = node.cast<ASTAssert>();
+            pyc_output << "assert ";
+            print_src(statement->test(), mod, pyc_output);
+            if (statement->has_message()) {
+                pyc_output << ", ";
+                print_src(statement->message(), mod, pyc_output);
+            }
         }
         break;
     case ASTNode::NODE_RAISE:
