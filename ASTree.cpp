@@ -2495,6 +2495,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::JUMP_FORWARD_A:
         case Pyc::INSTRUMENTED_JUMP_FORWARD_A:
             {
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_MAIN) {
+                    if (operand == 0)
+                        break;
+                    throw std::runtime_error("forward jump has no enclosing region");
+                }
                 // The inner ternary can finish at the outer true arm's jump.
                 if (mod->verCompare(2, 7) == 0 && operand > 0 &&
                     curblock->blktype() == ASTBlock::BLK_ELSE && curblock->end() == pos &&
@@ -2661,7 +2666,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 if (!blocks.empty()) {
                     curblock = nxscriptpp_checked_block_top(blocks);
-                    if (curblock->blktype() == ASTBlock::BLK_EXCEPT)
+                    // A handler that encloses this jump retains its boundary.
+                    // New handler blocks above already have their own targets.
+                    if (mod->verCompare(2, 7) != 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT)
                         curblock->setEnd(pos+offs);
                 }
             }
