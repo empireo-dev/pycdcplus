@@ -417,6 +417,38 @@ static bool is_conditional_suite(const PycRef<ASTBlock>& block)
     return block->blktype() == ASTBlock::BLK_IF || block->blktype() == ASTBlock::BLK_ELIF;
 }
 
+static std::optional<int> for_tail_join(const PycCode& code, PycModule* mod,
+                                        const PycRef<ASTBlock>& block, int head, int alternate)
+{
+    if (block->blktype() != ASTBlock::BLK_FOR)
+        return {};
+    const auto loop = block.cast<ASTIterBlock>();
+    if (loop->isComprehension() || loop->start() != head)
+        return {};
+
+    const auto bytes = code.code();
+    PycBuffer iterator(bytes->value() + head, bytes->length() - head);
+    int pos = head, opcode, arg;
+    bc_next(iterator, mod, opcode, arg, pos);
+    const int64_t exhausted = int64_t(pos) + arg;
+    if (opcode != Pyc::FOR_ITER_A || exhausted <= int64_t(alternate) + 3 ||
+        exhausted >= bytes->length() || exhausted >= loop->end())
+        return {};
+
+    // The alternate is the rest of this iteration. Its last instruction
+    // must be the loop's own backedge, immediately before its VM cleanup.
+    pos = static_cast<int>(exhausted) - 3;
+    PycBuffer tail(bytes->value() + pos, 4);
+    bc_next(tail, mod, opcode, arg, pos);
+    if (opcode != Pyc::JUMP_ABSOLUTE_A || arg != head)
+        return {};
+    const int join = pos;
+    bc_next(tail, mod, opcode, arg, pos);
+    if (opcode != Pyc::POP_BLOCK)
+        return {};
+    return join;
+}
+
 static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset)
 {
     const auto bytes = code.code();
@@ -2398,6 +2430,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (offs < pos) {
+                    if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
+                        curblock->end() == pos && !stack_hist.empty() && blocks.size() > 1 &&
+                        curblock->size() != 0 && stack.get_size() == stack_hist.top().get_size()) {
+                        const auto branch = curblock;
+                        blocks.pop();
+                        const auto loop = blocks.top();
+                        if (const auto join = for_tail_join(*code, mod, loop, offs, pos)) {
+                            stack = stack_hist.top();
+                            loop->append(branch.cast<ASTNode>());
+                            curblock = new ASTBlock(ASTBlock::BLK_ELSE, *join);
+                            curblock->init(ASTCondBlock::PRE_POPPED);
+                            blocks.push(curblock);
+                            break;
+                        }
+                        blocks.push(branch);
+                    }
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
                         curblock->blktype() == ASTBlock::BLK_CONTAINER) {
                         const auto container = curblock.cast<ASTContainerBlock>();
