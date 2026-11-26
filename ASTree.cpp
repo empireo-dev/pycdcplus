@@ -3995,6 +3995,25 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
     node_seen.erase((ASTNode *)node);
 }
 
+static PycRef<ASTNode> lambda_expression(const ASTNodeList::list_t& nodes, unsigned depth = 0)
+{
+    if (nodes.empty() || depth == 64)
+        throw std::runtime_error("invalid lambda expression body");
+    const auto first = nodes.front();
+    if (nodes.size() == 1 && first.type() == ASTNode::NODE_RETURN) {
+        const auto ret = first.cast<ASTReturn>();
+        if (ret->rettype() == ASTReturn::RETURN)
+            return ret->value();
+    }
+    if (first.type() == ASTNode::NODE_BLOCK && first.cast<ASTBlock>()->blktype() == ASTBlock::BLK_IF) {
+        const auto branch = first.cast<ASTCondBlock>();
+        ASTNodeList::list_t tail(std::next(nodes.begin()), nodes.end());
+        return new ASTTernary(first, lambda_expression(branch->nodes(), depth + 1),
+                              lambda_expression(tail, depth + 1));
+    }
+    throw std::runtime_error("unsupported lambda statement in expression body");
+}
+
 bool print_docstring(PycRef<PycObject> obj, int indent, PycModule* mod,
                      std::ostream& pyc_output)
 {
@@ -4111,7 +4130,12 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         printDocstringAndGlobals = false;
     }
 
-    print_src(source, mod, pyc_output);
+    if (mod->verCompare(2, 7) == 0 && inLambda && code->name()->isEqual("<lambda>") &&
+        clean->nodes().size() > 1) {
+        print_src(lambda_expression(clean->nodes()), mod, pyc_output);
+    } else {
+        print_src(source, mod, pyc_output);
+    }
 
     if (!cleanBuild || !part1clean) {
         start_line(cur_indent, pyc_output);
