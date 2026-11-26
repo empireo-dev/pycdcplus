@@ -3561,7 +3561,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             pyc_output << "exec ";
             print_src(exec->statement(), mod, pyc_output);
 
-            if (exec->globals() != NULL) {
+            if (exec->globals() != NULL || exec->locals() != NULL) {
                 pyc_output << " in ";
                 print_src(exec->globals(), mod, pyc_output);
 
