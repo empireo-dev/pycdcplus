@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <unordered_set>
 #include "ASTree.h"
@@ -262,8 +263,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         PycRef<ASTNode> left;
         PycRef<ASTNode> right;
         bool has_right = false;
+        std::optional<PycRef<ASTNode>> right_disjunction;
     };
     std::vector<ComprehensionAlternative> comprehension_alternatives;
+    struct FilterConjunction {
+        PycRef<ASTIterBlock> loop;
+        int end;
+        int success;
+        PycRef<ASTNode> left;
+    };
+    std::vector<FilterConjunction> filter_conjunctions;
     std::vector<PycExceptionTableEntry> exception_entries;
     size_t next_exception_entry = 0;
 
@@ -1857,14 +1866,45 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         break;
                     }
                     if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED) {
+                        if (!filter_conjunctions.empty() && filter_conjunctions.back().loop.isIdent(loop)) {
+                            const auto prefix = filter_conjunctions.back();
+                            if (!neg || pos != prefix.end || offs != prefix.success)
+                                throw std::runtime_error("invalid comprehension conjunction edge");
+                            cond = new ASTBinary(prefix.left, cond, ASTBinary::BIN_LOG_AND);
+                            filter_conjunctions.pop_back();
+                        } else if (!neg && offs > pos && offs < code->code()->length()) {
+                            auto probe = source;
+                            int at = pos, test = Pyc::NOP, success = 0;
+                            for (int scanned = 0; at < offs && scanned < 32; ++scanned) {
+                                bc_next(probe, mod, test, success, at);
+                                if (test != Pyc::LOAD_CONST_A && test != Pyc::LOAD_NAME_A &&
+                                    test != Pyc::LOAD_GLOBAL_A && test != Pyc::LOAD_FAST_A &&
+                                    test != Pyc::LOAD_DEREF_A && test != Pyc::LOAD_ATTR_A &&
+                                    test != Pyc::CALL_FUNCTION_A && test != Pyc::COMPARE_OP_A &&
+                                    test != Pyc::BINARY_SUBSCR)
+                                    break;
+                            }
+                            if (at == offs && test == Pyc::POP_JUMP_IF_TRUE_A &&
+                                success > offs && success < code->code()->length()) {
+                                filter_conjunctions.push_back({loop, offs, success, cond});
+                                stack_hist.pop();
+                                break;
+                            }
+                        }
                         const bool pending = !comprehension_alternatives.empty() &&
                             comprehension_alternatives.back().loop.isIdent(loop);
                         if (neg && offs > pos && offs < code->code()->length()) {
                             if (pending) {
                                 auto& alternative = comprehension_alternatives.back();
-                                if (alternative.body != offs || alternative.has_right)
+                                if (alternative.body != offs)
                                     throw std::runtime_error("unsupported comprehension filter branches");
-                                alternative.left = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
+                                if (alternative.has_right) {
+                                    if (alternative.right_disjunction)
+                                        cond = new ASTBinary(*alternative.right_disjunction, cond, ASTBinary::BIN_LOG_OR);
+                                    alternative.right_disjunction = cond;
+                                } else {
+                                    alternative.left = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
+                                }
                             } else {
                                 comprehension_alternatives.push_back({loop, offs, cond});
                             }
@@ -1875,6 +1915,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             auto& alternative = comprehension_alternatives.back();
                             if (neg || offs != loop->start() || pos > alternative.body)
                                 throw std::runtime_error("unsupported comprehension filter join");
+                            if (alternative.right_disjunction) {
+                                if (pos != alternative.body)
+                                    throw std::runtime_error("unsupported nested comprehension disjunction");
+                                cond = new ASTBinary(*alternative.right_disjunction, cond, ASTBinary::BIN_LOG_OR);
+                            }
                             if (alternative.has_right)
                                 cond = new ASTBinary(alternative.right, cond, ASTBinary::BIN_LOG_AND);
                             if (pos < alternative.body) {
@@ -3673,7 +3718,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                  && (curblock->end() == pos);
     }
 
-    if (!comprehension_alternatives.empty())
+    if (!comprehension_alternatives.empty() || !filter_conjunctions.empty())
         throw std::runtime_error("unclosed comprehension filter");
     if (hidden_comprehension) {
         if (!generator || generator->generators().empty() || outer_loads != 1 ||
