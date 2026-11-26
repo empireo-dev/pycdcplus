@@ -315,7 +315,8 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
 }
 
 static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycModule* mod,
-                                                          int pos, TestedTerm first, int limit)
+                                                          int pos, TestedTerm first, int limit,
+                                                          std::optional<int> loop_head)
 {
     TestedCondition condition;
     condition.terms.push_back(first);
@@ -337,7 +338,8 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
                 joins_later_test |= next != begin;
                 continue;
             }
-            if (target <= pos || (failure && target != *failure)) {
+            if ((loop_head ? target != *loop_head : target <= pos || target > limit) ||
+                (failure && target != *failure)) {
                 failure.reset();
                 break;
             }
@@ -1768,12 +1770,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 const bool tested = opcode == Pyc::POP_JUMP_IF_FALSE_A || opcode == Pyc::POP_JUMP_IF_TRUE_A;
                 const bool in_comprehension = curblock->blktype() == ASTBlock::BLK_FOR &&
                     curblock.cast<ASTIterBlock>()->isComprehension();
-                if (mod->verCompare(2, 7) == 0 && tested && !in_comprehension &&
-                    value_conditions.empty() && comparison_chains.empty()) {
+                if (mod->verCompare(2, 7) == 0 && tested && value_conditions.empty() &&
+                    comparison_chains.empty() && comprehension_alternatives.empty() &&
+                    filter_conjunctions.empty()) {
                     if (!tested_condition && operand > pos && operand < code->code()->length()) {
                         const int limit = curblock->end() > pos ? curblock->end() : code->code()->length();
+                        std::optional<int> loop_head;
+                        if (in_comprehension)
+                            loop_head = curblock.cast<ASTIterBlock>()->start();
                         tested_condition = find_test_condition(source, mod, pos,
-                            {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit);
+                            {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit, loop_head);
                     }
                     if (tested_condition) {
                         if (tested_condition->terms[tested_condition->values.size()].end != pos || stack.empty())
@@ -3983,8 +3989,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         return generator.cast<ASTNode>();
     }
 
-    if (!value_conditions.empty())
-        throw std::runtime_error("unclosed value condition");
+    if (!value_conditions.empty() || tested_condition)
+        throw std::runtime_error("unclosed value or tested condition");
     if (!comparison_chains.empty())
         throw std::runtime_error("unclosed comparison chain");
 
