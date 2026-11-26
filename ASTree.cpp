@@ -441,6 +441,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             PycRef<ASTBlock> prev = curblock;
             while (prev->end() < pos
                     && prev->blktype() != ASTBlock::BLK_MAIN) {
+                if ((prev->blktype() == ASTBlock::BLK_IF || prev->blktype() == ASTBlock::BLK_ELIF) &&
+                    prev.cast<ASTCondBlock>()->has_backward_test())
+                    break;
                 if (prev->blktype() != ASTBlock::BLK_CONTAINER) {
                     if (prev->end() == 0) {
                         break;
@@ -1755,6 +1758,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 if (popped)
                     ifblk->init(popped);
+                if (mod->verCompare(2, 7) == 0 && offs < pos)
+                    ifblk->set_backward_test();
 
                 blocks.push(ifblk.cast<ASTBlock>());
                 curblock = nxscriptpp_checked_block_top(blocks);
@@ -1768,6 +1773,27 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 int offs = operand;
                 if (mod->verCompare(3, 10) >= 0)
                     offs *= sizeof(uint16_t); // // BPO-27129 
+
+                if (mod->verCompare(2, 7) == 0 && offs >= pos && offs == curblock->end() &&
+                    curblock->blktype() == ASTBlock::BLK_IF && !stack_hist.empty() &&
+                    stack.get_size() == stack_hist.top().get_size()) {
+                    // A branch at the tail of another loop guard can share its
+                    // false join with a forward jump over a redundant backedge.
+                    auto probe = source;
+                    int after = pos, next, backedge;
+                    if (after < offs)
+                        bc_next(probe, mod, next, backedge, after);
+                    else
+                        next = Pyc::NOP;
+                    if (after == offs && (pos == offs || (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos))) {
+                        const auto branch = curblock;
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
+                        stack_hist.pop();
+                        curblock->append(branch.cast<ASTNode>());
+                        break;
+                    }
+                }
 
                 if (offs < pos) {
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&

@@ -619,6 +619,8 @@ public:
     void set_join(int join) { _join = join; }
     void set_loop_start(int start) { _loop_start = start; }
     int get_loop_start() const { return _loop_start; }
+    void set_backward_test() { _backward_test = true; }
+    bool has_backward_test() const { return _backward_test; }
 
 private:
     PycRef<ASTNode> m_cond;
@@ -626,6 +628,7 @@ private:
     // Common exit of an elif chain, distinct from the next false branch.
     int _join = 0;
     int _loop_start = -1;
+    bool _backward_test = false;
     int _handler_entry = -1;
     bool _expect_binding = false;
     PycRef<ASTNode> _binding;
