@@ -106,7 +106,16 @@ static bool nxscriptpp_branch_reaches_body(PycBuffer source, PycModule* mod,
 static bool bind_store_target(PycModule* mod, const PycRef<ASTBlock>& block,
                               const PycRef<ASTNode>& value, const PycRef<ASTNode>& target)
 {
-    if (mod->verCompare(2, 7) != 0 || block->inited())
+    if (mod->verCompare(2, 7) != 0)
+        return false;
+    if (block->blktype() == ASTBlock::BLK_EXCEPT) {
+        auto handler = block.cast<ASTCondBlock>();
+        if (handler->expects_binding()) {
+            handler->set_binding(target);
+            return true;
+        }
+    }
+    if (block->inited())
         return false;
     if (block->blktype() == ASTBlock::BLK_FOR) {
         block.cast<ASTIterBlock>()->setIndex(target);
@@ -1352,6 +1361,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
 
                     ifblk = new ASTCondBlock(ASTBlock::BLK_EXCEPT, except_end, cond.cast<ASTCompare>()->right(), false);
+                    if (mod->verCompare(2, 7) == 0)
+                        ifblk->set_handler_entry(pos);
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
                            && curblock->size() == 0) {
                     /* Collapse into elif statement */
@@ -2130,6 +2141,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             {
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT) {
+                    const auto handler = curblock.cast<ASTCondBlock>();
+                    if (curpos == handler->get_handler_entry()) {
+                        handler->expect_binding(true);
+                        break;
+                    }
+                    if (handler->expects_binding()) {
+                        handler->expect_binding(false);
+                        break;
+                    }
+                }
 
                 if (!curblock->inited()) {
                     if (curblock->blktype() == ASTBlock::BLK_WITH) {
@@ -2611,6 +2633,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         break;
                     }
 
+                    if (curblock->blktype() == ASTBlock::BLK_EXCEPT &&
+                        bind_store_target(mod, curblock, value, name)) break;
                     if (curblock->blktype() == ASTBlock::BLK_FOR
                             && !curblock->inited()) {
                         curblock.cast<ASTIterBlock>()->setIndex(name);
@@ -2732,6 +2756,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                     PycRef<ASTNode> name = new ASTName(varname);
 
+                    if (curblock->blktype() == ASTBlock::BLK_EXCEPT &&
+                        bind_store_target(mod, curblock, value, name)) break;
                     if (curblock->blktype() == ASTBlock::BLK_FOR
                             && !curblock->inited()) {
                         curblock.cast<ASTIterBlock>()->setIndex(name);
@@ -3591,7 +3617,12 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             } else if (blk->blktype() == ASTBlock::BLK_EXCEPT &&
                     blk.cast<ASTCondBlock>()->cond() != NULL) {
                 pyc_output << " ";
-                print_src(blk.cast<ASTCondBlock>()->cond(), mod, pyc_output);
+                const auto handler = blk.cast<ASTCondBlock>();
+                print_src(handler->cond(), mod, pyc_output);
+                if (const auto target = handler->get_binding()) {
+                    pyc_output << " as ";
+                    print_src(target, mod, pyc_output);
+                }
             } else if (blk->blktype() == ASTBlock::BLK_WITH) {
                 pyc_output << " ";
                 print_src(blk.cast<ASTWithBlock>()->expr(), mod, pyc_output);

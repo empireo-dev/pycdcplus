@@ -583,6 +583,12 @@ public:
     PycRef<ASTNode> cond() const { return m_cond; }
     bool negative() const { return m_negative; }
     int get_join() const { return _join; }
+    void set_handler_entry(int pos) { _handler_entry = pos; }
+    int get_handler_entry() const { return _handler_entry; }
+    void expect_binding(bool value) { _expect_binding = value; }
+    bool expects_binding() const { return _expect_binding; }
+    void set_binding(PycRef<ASTNode> target) { _binding = std::move(target); _expect_binding = false; }
+    PycRef<ASTNode> get_binding() const { return _binding; }
     void set_join(int join) { _join = join; }
 
 private:
@@ -590,6 +596,9 @@ private:
     bool m_negative;
     // Common exit of an elif chain, distinct from the next false branch.
     int _join = 0;
+    int _handler_entry = -1;
+    bool _expect_binding = false;
+    PycRef<ASTNode> _binding;
 };
 
 
