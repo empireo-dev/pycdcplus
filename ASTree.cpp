@@ -379,6 +379,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 curblock->append(prev.cast<ASTNode>());
             }
 
+            if (loop_handler && loop_handler->get_loop_exit() >= 0 && !source.atEof()) {
+                auto probe = source;
+                int after = pos, next, arg;
+                bc_next(probe, mod, next, arg, after);
+                if (next != Pyc::END_FINALLY) {
+                    stack_hist.push(stack);
+                    curblock = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, nullptr);
+                    curblock->init();
+                    blocks.push(curblock);
+                }
+            }
             if (curblock->blktype() == ASTBlock::BLK_CONTAINER
                     && !curblock.cast<ASTContainerBlock>()->hasFinally()) {
                 PycRef<ASTBlock> cont = curblock;
@@ -1782,13 +1793,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
                     }
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
-                        curblock->blktype() == ASTBlock::BLK_EXCEPT && curblock->end() == pos) {
+                        curblock->blktype() == ASTBlock::BLK_EXCEPT) {
                         const auto handler = curblock;
                         nxscriptpp_checked_block_pop(blocks);
                         const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
                         blocks.push(handler);
-                        if (container && container->get_loop_exit() == offs)
-                            break;
+                        if (container && container->get_loop_exit() == offs) {
+                            if (handler->end() == pos)
+                                break;
+                            if (handler->end() == 0 && !source.atEof()) {
+                                auto probe = source;
+                                int after = pos, next, arg;
+                                bc_next(probe, mod, next, arg, after);
+                                if (next == Pyc::END_FINALLY)
+                                    break;
+                            }
+                        }
                     }
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
                         (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF) &&
