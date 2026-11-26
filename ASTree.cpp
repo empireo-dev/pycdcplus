@@ -2454,8 +2454,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         closes_enclosing_test = parent->end() == backedge &&
                             (parent->blktype() == ASTBlock::BLK_IF || parent->blktype() == ASTBlock::BLK_ELIF);
                     }
-                    if (after == offs && (pos == offs || redundant_forward || closes_enclosing_test ||
-                        (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos))) {
+                    bool closes_for_arm = false;
+                    if (after < offs && next == Pyc::JUMP_ABSOLUTE_A && backedge < pos &&
+                        blocks.size() > 2 && is_conditional_suite(curblock)) {
+                        auto enclosing = blocks;
+                        enclosing.pop();
+                        const auto parent = enclosing.top();
+                        if (is_conditional_suite(parent) && parent->end() == after) {
+                            enclosing.pop();
+                            const auto exhaustion = for_tail_join(*code, mod, enclosing.top(), backedge, after);
+                            // This guard jumps to the loop's last backedge.
+                            // The earlier backedge closes the true arm of
+                            // the enclosing conditional.
+                            closes_for_arm = exhaustion && *exhaustion - 3 == offs;
+                        }
+                    }
+                    if (closes_for_arm || (after == offs && (pos == offs || redundant_forward ||
+                        closes_enclosing_test || (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos)))) {
                         const auto branch = curblock;
                         nxscriptpp_checked_block_pop(blocks);
                         curblock = nxscriptpp_checked_block_top(blocks);
