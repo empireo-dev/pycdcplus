@@ -1521,12 +1521,18 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::DUP_TOP:
             {
-                // A chain retains the RHS once, rather than duplicating a store target.
-                if (mod->verCompare(2, 7) == 0 && stack.get_size() >= 2 && !source.atEof()) {
+                // Augmented stores preserve the receiver of the load, not
+                // an assignment-chain result. Keep the actual VM stack depth.
+                if (mod->verCompare(2, 7) == 0 && !stack.empty() && !source.atEof()) {
                     auto lookahead = source;
                     int at = pos, rotate, compare, cmp, branch, cleanup, unused;
                     bc_next(lookahead, mod, rotate, unused, at);
-                    if (rotate == Pyc::ROT_THREE && !lookahead.atEof()) {
+                    if (rotate == Pyc::LOAD_ATTR_A || rotate == Pyc::SLICE_0) {
+                        stack.push(stack.top());
+                        break;
+                    }
+                    // A comparison keeps the shared middle operand once.
+                    if (stack.get_size() >= 2 && rotate == Pyc::ROT_THREE && !lookahead.atEof()) {
                         bc_next(lookahead, mod, compare, cmp, at);
                         if (compare == Pyc::COMPARE_OP_A && cmp < ASTCompare::CMP_EXCEPTION && !lookahead.atEof()) {
                             bc_next(lookahead, mod, branch, cleanup, at);
