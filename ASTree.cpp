@@ -1650,7 +1650,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     operand > pos && operand < code->code()->length()) {
                     auto probe = source;
                     int at = pos, next, arg;
-                    bool has_value = false;
+                    int depth = 0;
                     for (int scanned = 0; at < operand && scanned < 16; ++scanned) {
                         bc_next(probe, mod, next, arg, at);
                         switch (next) {
@@ -1659,19 +1659,28 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         case Pyc::LOAD_DEREF_A:
                         case Pyc::LOAD_GLOBAL_A:
                         case Pyc::LOAD_NAME_A:
-                            has_value = true;
+                            ++depth;
                             continue;
                         case Pyc::LOAD_ATTR_A:
-                            if (has_value)
+                            if (depth != 0)
                                 continue;
+                            break;
+                        case Pyc::CALL_FUNCTION_A:
+                            {
+                                const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8);
+                                if (consumed <= depth) {
+                                    depth -= consumed - 1;
+                                    continue;
+                                }
+                            }
                             break;
                         case Pyc::JUMP_IF_FALSE_OR_POP_A:
                         case Pyc::JUMP_IF_TRUE_OR_POP_A:
-                            if (at == operand && has_value && arg > at)
+                            if (at == operand && depth == 1 && arg > at)
                                 starts_elif = false;
                             break;
                         case Pyc::JUMP_FORWARD_A:
-                            if (at == operand && has_value && arg > 0)
+                            if (at == operand && depth == 1 && arg > 0)
                                 starts_elif = false;
                             break;
                         default:
