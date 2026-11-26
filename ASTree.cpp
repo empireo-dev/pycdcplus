@@ -1517,6 +1517,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::END_FINALLY:
             {
+                const auto restore_snapshot = [&] {
+                    if (stack_hist.empty())
+                        throw std::runtime_error("missing exception stack snapshot at END_FINALLY");
+                    stack = stack_hist.top();
+                    stack_hist.pop();
+                };
                 const auto continue_protected_body = [&](const PycRef<ASTContainerBlock>& inner,
                                                          bool has_handler_snapshot = false) {
                     if (mod->verCompare(2, 7) != 0 || !inner || !inner->hasExcept() ||
@@ -1532,8 +1538,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     // The inner try/except has completed, but normal code
                     // continues inside the outer try protected by finally.
                     if (has_handler_snapshot) {
-                        stack = stack_hist.top();
-                        stack_hist.pop();
+                        restore_snapshot();
                     }
                     blocks.pop();
                     blocks.push(new ASTContainerBlock(inner->finally()));
@@ -1548,8 +1553,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     PycRef<ASTBlock> final = curblock;
                     nxscriptpp_checked_block_pop(blocks);
 
-                    stack = stack_hist.top();
-                    stack_hist.pop();
+                    restore_snapshot();
 
                     curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(final.cast<ASTNode>());
@@ -1588,8 +1592,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 }
                             }
                             curblock = nxscriptpp_checked_block_top(blocks);
-                            stack = stack_hist.top();
-                            stack_hist.pop();
+                            restore_snapshot();
                             if (!curblock->inited())
                                 fprintf(stderr, "Error when decompiling 'async for'.\n");
                         } else {
@@ -1621,8 +1624,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             curblock = nxscriptpp_checked_block_top(blocks);
                         }
                         else {
-                            stack = stack_hist.top();
-                            stack_hist.pop();
+                            restore_snapshot();
                         }
                     }
                 }
