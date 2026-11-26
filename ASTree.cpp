@@ -157,6 +157,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     int curpos = 0;
     int pos = 0;
     int unpack = 0;
+    std::vector<int> unpack_parents;
     bool else_pop = false;
     bool need_try = false;
     bool variable_annotations = false;
@@ -175,6 +176,32 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     std::vector<ComprehensionAlternative> comprehension_alternatives;
     std::vector<PycExceptionTableEntry> exception_entries;
     size_t next_exception_entry = 0;
+
+    const auto append_unpack_target = [&](PycRef<ASTNode> target) {
+        do {
+            const auto tuple = stack.top().cast<ASTTuple>();
+            tuple->add(target);
+            if (--unpack > 0)
+                return;
+            target = StackPopTop(stack);
+            if (unpack_parents.empty())
+                break;
+            unpack = unpack_parents.back();
+            unpack_parents.pop_back();
+        } while (true);
+
+        const auto value = StackPopTop(stack);
+        if (bind_store_target(mod, curblock, value, target))
+            return;
+        if (curblock->blktype() == ASTBlock::BLK_FOR && !curblock->inited()) {
+            target.cast<ASTTuple>()->setRequireParens(false);
+            curblock.cast<ASTIterBlock>()->setIndex(target);
+        } else if (value.type() == ASTNode::NODE_CHAINSTORE) {
+            append_to_chain_store(value, target, stack, curblock);
+        } else {
+            curblock->append(new ASTStore(value, target));
+        }
+    };
 
     if (mod->verCompare(3, 11) >= 0) {
         exception_entries = code->exceptionTableEntries();
@@ -2505,24 +2532,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     stack.pop();
                     PycRef<ASTNode> attr = new ASTBinary(name, new ASTName(code->getName(operand)), ASTBinary::BIN_ATTR);
 
-                    PycRef<ASTNode> tup = stack.top();
-                    if (tup.type() == ASTNode::NODE_TUPLE)
-                        tup.cast<ASTTuple>()->add(attr);
-                    else
-                        fputs("Something TERRIBLE happened!\n", stderr);
-
-                    if (--unpack <= 0) {
-                        stack.pop();
-                        PycRef<ASTNode> seq = stack.top();
-                        stack.pop();
-                        if (bind_store_target(mod, curblock, seq, tup)) {
-                            // The assignment belongs in the loop header.
-                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
-                            append_to_chain_store(seq, tup, stack, curblock);
-                        } else {
-                            curblock->append(new ASTStore(seq, tup));
-                        }
-                    }
+                    append_unpack_target(attr);
                 } else {
                     PycRef<ASTNode> name = stack.top();
                     stack.pop();
@@ -2543,25 +2553,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (unpack) {
                     PycRef<ASTNode> name = new ASTName(code->getCellVar(mod, operand));
 
-                    PycRef<ASTNode> tup = stack.top();
-                    if (tup.type() == ASTNode::NODE_TUPLE)
-                        tup.cast<ASTTuple>()->add(name);
-                    else
-                        fputs("Something TERRIBLE happened!\n", stderr);
-
-                    if (--unpack <= 0) {
-                        stack.pop();
-                        PycRef<ASTNode> seq = stack.top();
-                        stack.pop();
-
-                        if (bind_store_target(mod, curblock, seq, tup)) {
-                            // The assignment belongs in the loop header.
-                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
-                            append_to_chain_store(seq, tup, stack, curblock);
-                        } else {
-                            curblock->append(new ASTStore(seq, tup));
-                        }
-                    }
+                    append_unpack_target(name);
                 } else {
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
@@ -2591,32 +2583,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     else
                         name = new ASTName(code->getLocal(operand));
 
-                    PycRef<ASTNode> tup = stack.top();
-                    if (tup.type() == ASTNode::NODE_TUPLE)
-                        tup.cast<ASTTuple>()->add(name);
-                    else
-                        fputs("Something TERRIBLE happened!\n", stderr);
-
-                    if (--unpack <= 0) {
-                        stack.pop();
-                        PycRef<ASTNode> seq = stack.top();
-                        stack.pop();
-
-                        if (curblock->blktype() == ASTBlock::BLK_WITH &&
-                            bind_store_target(mod, curblock, seq, tup)) {
-                            // Unpack the context manager result in the with header.
-                        } else if (curblock->blktype() == ASTBlock::BLK_FOR
-                                && !curblock->inited()) {
-                            PycRef<ASTTuple> tuple = tup.try_cast<ASTTuple>();
-                            if (tuple != NULL)
-                                tuple->setRequireParens(false);
-                            curblock.cast<ASTIterBlock>()->setIndex(tup);
-                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
-                            append_to_chain_store(seq, tup, stack, curblock);
-                        } else {
-                            curblock->append(new ASTStore(seq, tup));
-                        }
-                    }
+                    append_unpack_target(name);
                 } else {
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
@@ -2661,34 +2628,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 code->markGlobal(name.cast<ASTName>()->name());
 
                 if (unpack) {
-                    PycRef<ASTNode> tup = stack.top();
-                    if (tup.type() == ASTNode::NODE_TUPLE)
-                        tup.cast<ASTTuple>()->add(name);
-                    else
-                        fputs("Something TERRIBLE happened!\n", stderr);
-
-                    if (--unpack <= 0) {
-                        stack.pop();
-                        PycRef<ASTNode> seq = stack.top();
-                        stack.pop();
-
-                        if (curblock->blktype() == ASTBlock::BLK_WITH &&
-                            bind_store_target(mod, curblock, seq, tup)) {
-                            // Unpack the context manager result in the with header.
-                        } else if (curblock->blktype() == ASTBlock::BLK_FOR
-                                && !curblock->inited()) {
-                            PycRef<ASTTuple> tuple = tup.try_cast<ASTTuple>();
-                            if (tuple != NULL)
-                                tuple->setRequireParens(false);
-                            curblock.cast<ASTIterBlock>()->setIndex(tup);
-                        } else if (bind_store_target(mod, curblock, seq, tup)) {
-                            // The assignment belongs in the loop header.
-                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
-                            append_to_chain_store(seq, tup, stack, curblock);
-                        } else {
-                            curblock->append(new ASTStore(seq, tup));
-                        }
-                    }
+                    append_unpack_target(name);
                 } else {
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
@@ -2712,32 +2652,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (unpack) {
                     PycRef<ASTNode> name = new ASTName(code->getName(operand));
 
-                    PycRef<ASTNode> tup = stack.top();
-                    if (tup.type() == ASTNode::NODE_TUPLE)
-                        tup.cast<ASTTuple>()->add(name);
-                    else
-                        fputs("Something TERRIBLE happened!\n", stderr);
-
-                    if (--unpack <= 0) {
-                        stack.pop();
-                        PycRef<ASTNode> seq = stack.top();
-                        stack.pop();
-
-                        if (curblock->blktype() == ASTBlock::BLK_WITH &&
-                            bind_store_target(mod, curblock, seq, tup)) {
-                            // Unpack the context manager result in the with header.
-                        } else if (curblock->blktype() == ASTBlock::BLK_FOR
-                                && !curblock->inited()) {
-                            PycRef<ASTTuple> tuple = tup.try_cast<ASTTuple>();
-                            if (tuple != NULL)
-                                tuple->setRequireParens(false);
-                            curblock.cast<ASTIterBlock>()->setIndex(tup);
-                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
-                            append_to_chain_store(seq, tup, stack, curblock);
-                        } else {
-                            curblock->append(new ASTStore(seq, tup));
-                        }
-                    }
+                    append_unpack_target(name);
                 } else {
                     PycRef<ASTNode> value = stack.top();
                     stack.pop();
@@ -2846,24 +2761,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                     PycRef<ASTNode> save = new ASTSubscr(dest, subscr);
 
-                    PycRef<ASTNode> tup = stack.top();
-                    if (tup.type() == ASTNode::NODE_TUPLE)
-                        tup.cast<ASTTuple>()->add(save);
-                    else
-                        fputs("Something TERRIBLE happened!\n", stderr);
-
-                    if (--unpack <= 0) {
-                        stack.pop();
-                        PycRef<ASTNode> seq = stack.top();
-                        stack.pop();
-                        if (bind_store_target(mod, curblock, seq, tup)) {
-                            // The assignment belongs in the loop header.
-                        } else if (seq.type() == ASTNode::NODE_CHAINSTORE) {
-                            append_to_chain_store(seq, tup, stack, curblock);
-                        } else {
-                            curblock->append(new ASTStore(seq, tup));
-                        }
-                    }
+                    append_unpack_target(save);
                 } else {
                     PycRef<ASTNode> subscr = stack.top();
                     stack.pop();
@@ -2950,6 +2848,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::UNPACK_TUPLE_A:
         case Pyc::UNPACK_SEQUENCE_A:
             {
+                if (operand == 0 && unpack > 0 && mod->verCompare(2, 7) == 0) {
+                    append_unpack_target(new ASTList(ASTList::value_t{}));
+                    break;
+                }
+                if (unpack > 0)
+                    unpack_parents.push_back(unpack);
                 unpack = operand;
                 if (unpack > 0) {
                     ASTTuple::value_t vals;
