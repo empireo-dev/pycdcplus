@@ -397,6 +397,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 finish_value_condition();
         }
 
+        const bool tests_value = opcode == Pyc::JUMP_IF_FALSE_OR_POP_A ||
+            opcode == Pyc::JUMP_IF_TRUE_OR_POP_A || opcode == Pyc::POP_JUMP_IF_FALSE_A ||
+            opcode == Pyc::POP_JUMP_IF_TRUE_A;
+        const bool value_else_join = mod->verCompare(2, 7) == 0 && tests_value && else_pop &&
+            curblock->blktype() == ASTBlock::BLK_ELSE && curblock->size() == 0 &&
+            curblock->inited() == ASTCondBlock::PRE_POPPED && !stack_hist.empty() &&
+            stack_hist.top().get_size() > 0 && stack.get_size() == stack_hist.top().get_size() + 1;
+
         if (need_try && opcode != Pyc::SETUP_EXCEPT_A) {
             need_try = false;
 
@@ -405,8 +413,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             PycRef<ASTBlock> tryblock = new ASTBlock(ASTBlock::BLK_TRY, curblock->end(), true);
             blocks.push(tryblock);
             curblock = nxscriptpp_checked_block_top(blocks);
-        } else if (else_pop
-                && opcode != Pyc::JUMP_FORWARD_A
+        } else if (else_pop && (value_else_join ||
+                (opcode != Pyc::JUMP_FORWARD_A
                 && opcode != Pyc::JUMP_IF_FALSE_A
                 && opcode != Pyc::JUMP_IF_FALSE_OR_POP_A
                 && opcode != Pyc::POP_JUMP_IF_FALSE_A
@@ -415,7 +423,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 && opcode != Pyc::JUMP_IF_TRUE_OR_POP_A
                 && opcode != Pyc::POP_JUMP_IF_TRUE_A
                 && opcode != Pyc::POP_JUMP_FORWARD_IF_TRUE_A
-                && opcode != Pyc::POP_BLOCK) {
+                && opcode != Pyc::POP_BLOCK))) {
             else_pop = false;
 
             PycRef<ASTBlock> prev = curblock;
