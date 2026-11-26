@@ -53,8 +53,13 @@ public:
 
     PycRef<_Obj>& operator=(PycRef<_Obj>&& obj) noexcept
     {
-        m_obj = obj.m_obj;
-        obj.m_obj = nullptr;
+        if (this != &obj) {
+            auto previous = m_obj;
+            m_obj = obj.m_obj;
+            obj.m_obj = nullptr;
+            if (previous)
+                previous->delRef();
+        }
         return *this;
     }
 
