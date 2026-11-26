@@ -496,6 +496,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     int opcode, operand;
     int curpos = 0;
     int pos = 0;
+    int previous_test = -1;
+    int line_cursor = 0;
+    int line_offset = 0;
+    int latest_line_start = -1;
+    const auto has_new_test_line = [&](int previous, int current) {
+        const auto lines = code->lnTable();
+        if (previous < 0 || !lines)
+            return false;
+        const auto* table = reinterpret_cast<const unsigned char*>(lines->value());
+        while (line_cursor + 1 < lines->length() && table[line_cursor] <= current - line_offset) {
+            line_offset += table[line_cursor];
+            if (table[line_cursor + 1] != 0)
+                latest_line_start = line_offset;
+            line_cursor += 2;
+        }
+        return latest_line_start > previous;
+    };
     if (!hidden_comprehension)
         read_tuple_parameters(code, mod, source, pos);
     int unpack = 0;
@@ -1898,6 +1915,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::INSTRUMENTED_POP_JUMP_IF_TRUE_A:
             {
                 const bool tested = opcode == Pyc::POP_JUMP_IF_FALSE_A || opcode == Pyc::POP_JUMP_IF_TRUE_A;
+                const int prior_test = previous_test;
+                if (tested)
+                    previous_test = curpos;
                 const bool in_comprehension = curblock->blktype() == ASTBlock::BLK_FOR &&
                     curblock.cast<ASTIterBlock>()->isComprehension();
                 if (mod->verCompare(2, 7) == 0 && tested && value_conditions.empty() &&
@@ -2050,29 +2070,39 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 bool nested_shared_join = false;
                 if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED &&
-                    curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 &&
-                    curblock->end() == offs && offs - pos >= 6 && offs <= code->code()->length()) {
-                    // Two simple nested if statements can share a false edge
-                    // but still have distinct closing jumps at that edge.
-                    PycBuffer suffix(code->code()->value() + offs - 6, 6);
-                    int at = offs - 6, first, target, second, delta;
-                    bc_next(suffix, mod, first, target, at);
-                    if (first == Pyc::JUMP_ABSOLUTE_A && target == offs) {
-                        bc_next(suffix, mod, second, delta, at);
-                        if (second == Pyc::JUMP_FORWARD_A && delta == 0) {
-                            auto probe = source;
-                            int op, arg;
-                            for (at = pos; at < offs - 6; )
-                                bc_next(probe, mod, op, arg, at);
-                            if (at == offs - 6 && blocks.size() > 1) {
-                                nxscriptpp_checked_block_pop(blocks);
-                                const auto parent = nxscriptpp_checked_block_top(blocks);
-                                blocks.push(curblock);
-                                nested_shared_join = parent->blktype() == ASTBlock::BLK_WHILE;
-                            }
+                    is_conditional_suite(curblock) && curblock->size() == 0 &&
+                    curblock->end() == offs && offs - pos >= 4 && offs <= code->code()->length()) {
+                    // A nested statement can share the outer guard's false
+                    // edge. Look for its own exit followed by the enclosing
+                    // suite's zero-distance closing jump.
+                    const auto bytes = code->code();
+                    const auto* closing = reinterpret_cast<const unsigned char*>(bytes->value() + offs - 3);
+                    if (Pyc::ByteToOpcode(2, 7, closing[0]) == Pyc::JUMP_FORWARD_A &&
+                        closing[1] == 0 && closing[2] == 0) {
+                        const bool new_line = has_new_test_line(prior_test, curpos);
+                        // Confirm that the closing jump is on an instruction
+                        // boundary and follows an independent inner exit.
+                        auto probe = source;
+                        int previous_start = pos, previous_op = Pyc::NOP, previous_arg = 0;
+                        int at = pos;
+                        while (at < offs - 3) {
+                            previous_start = at;
+                            bc_next(probe, mod, previous_op, previous_arg, at);
+                        }
+                        if (at == offs - 3 && previous_op == Pyc::RETURN_VALUE) {
+                            nested_shared_join = new_line;
+                        } else if (at == offs - 3 && previous_op == Pyc::JUMP_ABSOLUTE_A &&
+                                   previous_arg == offs && previous_start == offs - 6) {
+                            blocks.pop();
+                            const auto parent = blocks.top();
+                            blocks.push(curblock);
+                            nested_shared_join = new_line || parent->blktype() == ASTBlock::BLK_WHILE;
                         }
                     }
                 }
+
+                if (nested_shared_join)
+                    curblock.cast<ASTCondBlock>()->mark_separate_body_test();
 
                 if (cond.type() == ASTNode::NODE_COMPARE
                         && cond.cast<ASTCompare>()->op() == ASTCompare::CMP_EXCEPTION) {
@@ -2181,6 +2211,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                              parent->blktype() != ASTBlock::BLK_WHILE))
                             break;
                         const auto outer = parent.cast<ASTCondBlock>();
+                        if (outer->has_separate_body_test())
+                            break;
                         auto left = outer->cond();
                         if (outer->negative())
                             left = new ASTUnary(left, ASTUnary::UN_NOT);
@@ -3483,7 +3515,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 blocks.push(curblock);
                                 closes_outer_suite = is_conditional_suite(parent) && parent->end() == next_pos;
                             }
-                            const bool outer_alternate = forward && target > next_pos &&
+                            const bool outer_alternate = forward && target >= next_pos &&
                                 closes_outer_suite && curblock->end() == next_pos;
                             bool handler_exit = false;
                             if (forward && curblock->blktype() == ASTBlock::BLK_EXCEPT && !lookahead.atEof()) {
