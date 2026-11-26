@@ -202,6 +202,176 @@ static std::vector<PycRef<ASTNode>> read_tuple_parameters(const PycRef<PycCode>&
     return read_tuple_parameters(code, mod, source, pos);
 }
 
+struct TestedTerm {
+    int start;
+    int end;
+    int taken;
+    bool taken_when_true;
+};
+
+struct TestOperation {
+    enum Kind { VALUE, NEGATED_VALUE, AND, OR } kind;
+    size_t term = 0;
+};
+
+struct TestedCondition {
+    std::vector<TestedTerm> terms;
+    std::vector<TestOperation> operations;
+    std::vector<PycRef<ASTNode>> values;
+    int failure = 0;
+};
+
+static std::vector<TestOperation> compose_test(const std::vector<TestedTerm>& terms,
+                                               size_t first, size_t end, int success, int failure)
+{
+    // Each subexpression must leave the region through its own true/false
+    // exits. This rejects overlapping paths that cannot be factored.
+    for (size_t i = first; i < end; ++i) {
+        for (int target : {terms[i].end, terms[i].taken}) {
+            if (target == success || target == failure)
+                continue;
+            const auto boundary = std::find_if(terms.begin() + i + 1, terms.begin() + end,
+                [target](const TestedTerm& term) { return term.start == target; });
+            if (boundary == terms.begin() + end)
+                return {};
+        }
+    }
+    if (end == first + 1) {
+        const auto& term = terms[first];
+        const int on_true = term.taken_when_true ? term.taken : term.end;
+        const int on_false = term.taken_when_true ? term.end : term.taken;
+        if (on_true == success && on_false == failure)
+            return {{TestOperation::VALUE, first}};
+        if (on_true == failure && on_false == success)
+            return {{TestOperation::NEGATED_VALUE, first}};
+        return {};
+    }
+    for (size_t split = first + 1; split < end; ++split) {
+        const int next = terms[split].start;
+        for (auto op : {TestOperation::AND, TestOperation::OR}) {
+            auto prefix = compose_test(terms, first, split,
+                op == TestOperation::AND ? next : success,
+                op == TestOperation::AND ? failure : next);
+            if (prefix.empty())
+                continue;
+            auto tail = compose_test(terms, split, end, success, failure);
+            if (!tail.empty()) {
+                prefix.insert(prefix.end(), tail.begin(), tail.end());
+                prefix.push_back({op});
+                return prefix;
+            }
+        }
+    }
+    return {};
+}
+
+static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTerm& term)
+{
+    term.start = pos;
+    int operands = 0;
+    for (int scanned = 0; scanned < 24 && !source.atEof(); ++scanned) {
+        int opcode, arg;
+        bc_next(source, mod, opcode, arg, pos);
+        switch (opcode) {
+        case Pyc::LOAD_NAME_A:
+        case Pyc::LOAD_GLOBAL_A:
+        case Pyc::LOAD_FAST_A:
+        case Pyc::LOAD_DEREF_A:
+        case Pyc::LOAD_CONST_A:
+            ++operands;
+            break;
+        case Pyc::LOAD_ATTR_A:
+        case Pyc::UNARY_NOT:
+        case Pyc::UNARY_NEGATIVE:
+            if (!operands)
+                return false;
+            break;
+        case Pyc::COMPARE_OP_A:
+        case Pyc::BINARY_SUBSCR:
+        case Pyc::BINARY_ADD:
+        case Pyc::BINARY_SUBTRACT:
+            if (operands < 2)
+                return false;
+            --operands;
+            break;
+        case Pyc::CALL_FUNCTION_A: {
+            const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8);
+            if (consumed > operands)
+                return false;
+            operands -= consumed - 1;
+            break;
+        }
+        case Pyc::POP_JUMP_IF_FALSE_A:
+        case Pyc::POP_JUMP_IF_TRUE_A:
+            term.end = pos;
+            term.taken = arg;
+            term.taken_when_true = opcode == Pyc::POP_JUMP_IF_TRUE_A;
+            return operands == 1 && term.taken != term.end;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
+static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycModule* mod,
+                                                          int pos, TestedTerm first, int limit)
+{
+    TestedCondition condition;
+    condition.terms.push_back(first);
+    TestedTerm term{};
+    while (condition.terms.size() < 10 && pos < limit && read_next_test(source, mod, pos, term)) {
+        condition.terms.push_back(term);
+        if (pos >= limit || condition.terms.size() < 3)
+            continue;
+        bool joins_later_test = false;
+        std::optional<int> failure;
+        for (size_t i = 0; i < condition.terms.size(); ++i) {
+            const int target = condition.terms[i].taken;
+            if (target == pos)
+                continue;
+            const auto begin = condition.terms.begin() + i + 1;
+            const auto next = std::find_if(begin, condition.terms.end(),
+                [target](const TestedTerm& value) { return value.start == target; });
+            if (next != condition.terms.end()) {
+                joins_later_test |= next != begin;
+                continue;
+            }
+            if (target <= pos || (failure && target != *failure)) {
+                failure.reset();
+                break;
+            }
+            failure = target;
+        }
+        if (joins_later_test && failure) {
+            condition.operations = compose_test(condition.terms, 0, condition.terms.size(), pos, *failure);
+            if (!condition.operations.empty()) {
+                condition.failure = *failure;
+                return condition;
+            }
+        }
+    }
+    return {};
+}
+
+static PycRef<ASTNode> build_test_expression(const TestedCondition& condition)
+{
+    std::vector<PycRef<ASTNode>> result;
+    for (const auto& operation : condition.operations) {
+        if (operation.kind == TestOperation::VALUE) {
+            result.push_back(condition.values[operation.term]);
+        } else if (operation.kind == TestOperation::NEGATED_VALUE) {
+            result.push_back(new ASTUnary(condition.values[operation.term], ASTUnary::UN_NOT));
+        } else {
+            auto right = result.back();
+            result.pop_back();
+            const auto op = operation.kind == TestOperation::AND ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR;
+            result.back() = new ASTBinary(result.back(), right, op);
+        }
+    }
+    return result.back();
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool hidden_comprehension = false,
@@ -243,6 +413,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         PycRef<ASTBlock> owner;
     };
     std::vector<ValueCondition> value_conditions;
+    std::optional<TestedCondition> tested_condition;
     const auto finish_value_condition = [&] {
         const auto frame = value_conditions.back();
         value_conditions.pop_back();
@@ -1594,6 +1765,29 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::INSTRUMENTED_POP_JUMP_IF_FALSE_A:
         case Pyc::INSTRUMENTED_POP_JUMP_IF_TRUE_A:
             {
+                const bool tested = opcode == Pyc::POP_JUMP_IF_FALSE_A || opcode == Pyc::POP_JUMP_IF_TRUE_A;
+                const bool in_comprehension = curblock->blktype() == ASTBlock::BLK_FOR &&
+                    curblock.cast<ASTIterBlock>()->isComprehension();
+                if (mod->verCompare(2, 7) == 0 && tested && !in_comprehension &&
+                    value_conditions.empty() && comparison_chains.empty()) {
+                    if (!tested_condition && operand > pos && operand < code->code()->length()) {
+                        const int limit = curblock->end() > pos ? curblock->end() : code->code()->length();
+                        tested_condition = find_test_condition(source, mod, pos,
+                            {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit);
+                    }
+                    if (tested_condition) {
+                        if (tested_condition->terms[tested_condition->values.size()].end != pos || stack.empty())
+                            throw std::runtime_error("unexpected tested condition operand");
+                        tested_condition->values.push_back(StackPopTop(stack));
+                        if (tested_condition->values.size() < tested_condition->terms.size())
+                            break;
+                        stack.push(build_test_expression(*tested_condition));
+                        opcode = Pyc::POP_JUMP_IF_FALSE_A;
+                        operand = tested_condition->failure;
+                        tested_condition.reset();
+                    }
+                }
+
                 if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                     (opcode == Pyc::JUMP_IF_FALSE_OR_POP_A || opcode == Pyc::JUMP_IF_TRUE_OR_POP_A)) {
                     if (operand <= pos || operand >= code->code()->length())
