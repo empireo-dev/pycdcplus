@@ -1673,8 +1673,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     if (mod->verCompare(2, 7) == 0)
                         ifblk->set_handler_entry(pos);
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
-                           && curblock->size() == 0 && !curblock->is_value_alternate()) {
-                    /* Collapse into elif statement */
+                           && curblock->size() == 0 && !curblock->is_value_alternate()
+                           && (mod->verCompare(2, 7) != 0 || curblock->inited() == ASTCondBlock::PRE_POPPED)) {
+                    // Only a conditional alternate can be rendered as elif.
                     // Keep the common join when else is collapsed into elif.
                     const int join = curblock->end();
                     nxscriptpp_checked_block_pop(blocks);
