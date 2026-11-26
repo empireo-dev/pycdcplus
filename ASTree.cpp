@@ -25,6 +25,7 @@ static bool cleanBuild;
 
 /* Use this to prevent printing return keywords and newlines in lambdas. */
 static bool inLambda = false;
+static bool inPython2Generator = false;
 
 /* Use this to keep track of whether we need to print out any docstring and
  * the list of global variables that we are using (such as inside a function). */
@@ -3701,6 +3702,13 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             if (!inLambda) {
                 switch (ret->rettype()) {
                 case ASTReturn::RETURN:
+                    if (inPython2Generator) {
+                        const auto constant = value.try_cast<ASTObject>();
+                        if (value != nullptr && (!constant || constant->object() != Pyc_None))
+                            throw std::runtime_error("value return in Python 2.7 generator");
+                        pyc_output << "return";
+                        break;
+                    }
                     pyc_output << "return ";
                     break;
                 case ASTReturn::YIELD:
@@ -3716,7 +3724,8 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     break;
                 }
             }
-            print_src(value, mod, pyc_output);
+            if (!inPython2Generator || inLambda || ret->rettype() != ASTReturn::RETURN)
+                print_src(value, mod, pyc_output);
         }
         break;
     case ASTNode::NODE_SLICE:
@@ -4216,6 +4225,8 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         clean->append(new ASTKeyword(ASTKeyword::KW_PASS));
 
     bool part1clean = cleanBuild;
+    const bool enclosing_generator = inPython2Generator;
+    inPython2Generator = mod->verCompare(2, 7) == 0 && (code->flags() & PycCode::CO_GENERATOR);
 
     if (printDocstringAndGlobals) {
         if (code->consts()->size())
@@ -4249,6 +4260,7 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         pyc_output << "# WARNING: Decompyle incomplete\n";
     }
 
+    inPython2Generator = enclosing_generator;
     code_seen.erase((PycCode *)code);
 }
 
@@ -4258,6 +4270,7 @@ void reset_decompiler_state() noexcept
 {
     cleanBuild = true;
     inLambda = false;
+    inPython2Generator = false;
     printDocstringAndGlobals = false;
     printClassDocstring = true;
     cur_indent = -1;
