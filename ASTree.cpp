@@ -2252,9 +2252,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(3, 10) >= 0)
                     offs *= sizeof(uint16_t); // // BPO-27129 
 
+                const auto block_type = curblock->blktype();
+                const bool empty_alternate = block_type == ASTBlock::BLK_ELSE &&
+                    curblock->size() == 0 && !curblock->is_value_alternate();
                 if (mod->verCompare(2, 7) == 0 && offs >= pos && offs == curblock->end() &&
-                    curblock->blktype() == ASTBlock::BLK_IF && !stack_hist.empty() &&
-                    stack.get_size() == stack_hist.top().get_size()) {
+                    (block_type == ASTBlock::BLK_IF || block_type == ASTBlock::BLK_ELIF || empty_alternate) &&
+                    !stack_hist.empty() && stack.get_size() == stack_hist.top().get_size()) {
                     // A branch at the tail of another loop guard can share its
                     // false join with a forward jump over a redundant backedge.
                     auto probe = source;
@@ -2265,7 +2268,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         next = Pyc::NOP;
                     const bool redundant_forward = pos < offs && after == offs &&
                         next == Pyc::JUMP_FORWARD_A && backedge == 0;
-                    if (after == offs && (pos == offs || redundant_forward ||
+                    bool closes_enclosing_test = false;
+                    if (after == offs && next == Pyc::JUMP_ABSOLUTE_A && backedge > offs &&
+                        blocks.size() > 1) {
+                        blocks.pop();
+                        const auto parent = blocks.top();
+                        blocks.push(curblock);
+                        closes_enclosing_test = parent->end() == backedge &&
+                            (parent->blktype() == ASTBlock::BLK_IF || parent->blktype() == ASTBlock::BLK_ELIF);
+                    }
+                    if (after == offs && (pos == offs || redundant_forward || closes_enclosing_test ||
                         (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos))) {
                         const auto branch = curblock;
                         nxscriptpp_checked_block_pop(blocks);
@@ -2611,8 +2623,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
                         push = false;
 
-                        if (prev->blktype() == ASTBlock::BLK_MAIN) {
-                            /* Something went out of control! */
+                        // A zero-distance close of an alternate does not
+                        // unwind its surrounding loop's VM block.
+                        if (prev->blktype() == ASTBlock::BLK_MAIN ||
+                            (mod->verCompare(2, 7) == 0 && offs == 0 && prev->end() > pos &&
+                             (prev->blktype() == ASTBlock::BLK_FOR || prev->blktype() == ASTBlock::BLK_WHILE))) {
                             prev = nil;
                         }
                     } else if (prev->blktype() == ASTBlock::BLK_TRY
