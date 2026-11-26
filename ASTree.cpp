@@ -3561,6 +3561,22 @@ void print_formatted_value(PycRef<ASTFormattedValue> formatted_value, PycModule*
 
 static std::unordered_set<ASTNode *> node_seen;
 
+static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ostream& pyc_output)
+{
+    const auto value = branch.cond();
+    if (!branch.negative()) {
+        print_src(value, mod, pyc_output);
+        return;
+    }
+
+    const auto binary = value.type() == ASTNode::NODE_BINARY ? value.cast<ASTBinary>() : nullptr;
+    const bool group = binary && (binary->op() == ASTBinary::BIN_LOG_AND || binary->op() == ASTBinary::BIN_LOG_OR);
+    pyc_output << (group ? "not (" : "not ");
+    print_src(value, mod, pyc_output);
+    if (group)
+        pyc_output << ')';
+}
+
 void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
 {
     if (node == NULL) {
@@ -3834,12 +3850,8 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             if (blk->blktype() == ASTBlock::BLK_IF
                     || blk->blktype() == ASTBlock::BLK_ELIF
                     || blk->blktype() == ASTBlock::BLK_WHILE) {
-                if (blk.cast<ASTCondBlock>()->negative())
-                    pyc_output << " not ";
-                else
-                    pyc_output << " ";
-
-                print_src(blk.cast<ASTCondBlock>()->cond(), mod, pyc_output);
+                pyc_output << ' ';
+                print_condition(*blk.cast<ASTCondBlock>(), mod, pyc_output);
             } else if (blk->blktype() == ASTBlock::BLK_FOR || blk->blktype() == ASTBlock::BLK_ASYNCFOR) {
                 pyc_output << " ";
                 print_src(blk.cast<ASTIterBlock>()->index(), mod, pyc_output);
@@ -4346,9 +4358,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             print_src(ternary->if_expr(), mod, pyc_output);
             const auto if_block = ternary->if_block().cast<ASTCondBlock>();
             pyc_output << " if ";
-            if (if_block->negative())
-                pyc_output << "not ";
-            print_src(if_block->cond(), mod, pyc_output);
+            print_condition(*if_block, mod, pyc_output);
             pyc_output << " else ";
             print_src(ternary->else_expr(), mod, pyc_output);
             pyc_output << ")";
