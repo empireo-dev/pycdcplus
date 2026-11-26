@@ -54,9 +54,9 @@ static PycRef<ASTNode> StackPopTop(FastStack& stack)
  *  here, try to guess if just finished else statement is part of if-expression (ternary operator)
  *  if it is, remove statements from the block and put a ternary node on top of stack
  */
-static void CheckIfExpr(FastStack& stack, PycRef<ASTBlock> curblock)
+static void CheckIfExpr(FastStack& stack, PycRef<ASTBlock> curblock, const PycModule* mod)
 {
-    if (stack.empty())
+    if (stack.get_size() < 2)
         return;
     if (curblock->nodes().size() < 2)
         return;
@@ -65,9 +65,15 @@ static void CheckIfExpr(FastStack& stack, PycRef<ASTBlock> curblock)
     if ((*rit)->type() != ASTNode::NODE_BLOCK ||
         (*rit).cast<ASTBlock>()->blktype() != ASTBlock::BLK_ELSE)
         return;
+    const auto alternate = (*rit).cast<ASTBlock>();
     ++rit;
     if ((*rit)->type() != ASTNode::NODE_BLOCK ||
         (*rit).cast<ASTBlock>()->blktype() != ASTBlock::BLK_IF)
+        return;
+    // Python 2.7 conditional expressions leave values on the stack.
+    // The closing blocks of statement suites can have live enclosing
+    // operands too, but must never be consumed as expressions.
+    if (mod->verCompare(2, 7) == 0 && (alternate->size() != 0 || (*rit).cast<ASTBlock>()->size() != 0))
         return;
     auto else_expr = StackPopTop(stack);
     curblock->removeLast();
@@ -855,7 +861,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 prev = curblock;
 
-                CheckIfExpr(stack, curblock);
+                CheckIfExpr(stack, curblock, mod);
             }
         }
 
@@ -2697,7 +2703,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         stack_hist.pop();
                         curblock = parent;
                         parent->append(alternate.cast<ASTNode>());
-                        CheckIfExpr(stack, parent);
+                        CheckIfExpr(stack, parent, mod);
                     } else {
                         blocks.push(alternate);
                     }
