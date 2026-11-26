@@ -467,11 +467,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             }
 
             const auto loop_handler = curblock.try_cast<ASTContainerBlock>();
-            if (prev->size() != 0 || (loop_handler && loop_handler->get_loop_exit() >= 0)) {
+            if (prev->size() != 0 || (loop_handler && loop_handler->get_shared_exit() >= 0)) {
                 curblock->append(prev.cast<ASTNode>());
             }
 
-            if (loop_handler && loop_handler->get_loop_exit() >= 0 && !source.atEof()) {
+            if (loop_handler && loop_handler->get_shared_exit() >= 0 && !source.atEof()) {
                 auto probe = source;
                 int after = pos, next, arg;
                 bc_next(probe, mod, next, arg, after);
@@ -1354,9 +1354,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                     if (!isUninitAsyncFor) {
                         const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
-                        if (container && container->get_loop_exit() >= 0)
+                        if (container && container->get_shared_exit() >= 0)
                             container->setEnd(pos);
-                        if (curblock->size() != 0 || (container && container->get_loop_exit() >= 0)) {
+                        if (curblock->size() != 0 || (container && container->get_shared_exit() >= 0)) {
                             nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
                         }
 
@@ -1664,7 +1664,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         curblock = nxscriptpp_checked_block_top(blocks);
 
                         const auto container = curblock.try_cast<ASTContainerBlock>();
-                        if (!container || container->get_loop_exit() < 0)
+                        if (!container || container->get_shared_exit() < 0)
                             except_end = placeholder_end;
                         stack_hist.pop();
                     }
@@ -1890,6 +1890,25 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                 }
 
+                if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
+                    curblock->blktype() == ASTBlock::BLK_EXCEPT) {
+                    const auto handler = curblock;
+                    nxscriptpp_checked_block_pop(blocks);
+                    const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
+                    blocks.push(handler);
+                    if (container && container->get_shared_exit() == offs) {
+                        if (handler->end() == pos)
+                            break;
+                        if (handler->end() == 0 && !source.atEof()) {
+                            auto probe = source;
+                            int after = pos, next, arg;
+                            bc_next(probe, mod, next, arg, after);
+                            if (next == Pyc::END_FINALLY)
+                                break;
+                        }
+                    }
+                }
+
                 if (offs < pos) {
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
                         curblock->blktype() == ASTBlock::BLK_CONTAINER) {
@@ -1903,31 +1922,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             const bool while_head = loop->blktype() == ASTBlock::BLK_WHILE &&
                                 loop.cast<ASTCondBlock>()->get_loop_start() == offs;
                             if (for_head || while_head) {
-                                container->set_loop_exit(offs);
+                                container->set_shared_exit(offs);
                                 stack_hist.push(stack);
                                 const auto handler = PycRef<ASTBlock>(new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, nullptr));
                                 handler->init();
                                 blocks.push(handler);
                                 curblock = handler;
                                 break;
-                            }
-                        }
-                    }
-                    if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
-                        curblock->blktype() == ASTBlock::BLK_EXCEPT) {
-                        const auto handler = curblock;
-                        nxscriptpp_checked_block_pop(blocks);
-                        const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
-                        blocks.push(handler);
-                        if (container && container->get_loop_exit() == offs) {
-                            if (handler->end() == pos)
-                                break;
-                            if (handler->end() == 0 && !source.atEof()) {
-                                auto probe = source;
-                                int after = pos, next, arg;
-                                bc_next(probe, mod, next, arg, after);
-                                if (next == Pyc::END_FINALLY)
-                                    break;
                             }
                         }
                     }
@@ -2012,7 +2013,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 if (curblock->blktype() == ASTBlock::BLK_CONTAINER) {
                     PycRef<ASTContainerBlock> cont = curblock.cast<ASTContainerBlock>();
-                    if (cont->hasExcept() && pos < cont->except()) {
+                    if (cont->hasExcept() && mod->verCompare(2, 7) == 0 &&
+                        pos == cont->except() && !cont->hasFinally() && offs >= pos) {
+                        // A guarded try may target the enclosing join directly.
+                        // The handler still begins immediately after the jump.
+                        cont->set_shared_exit(offs);
+                        stack_hist.push(stack);
+                        curblock = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, nullptr);
+                        curblock->init();
+                        blocks.push(curblock);
+                    } else if (cont->hasExcept() && pos < cont->except()) {
                         PycRef<ASTBlock> except = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, NULL, false);
                         except->init();
                         blocks.push(except);
