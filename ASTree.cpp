@@ -1673,7 +1673,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     if (mod->verCompare(2, 7) == 0)
                         ifblk->set_handler_entry(pos);
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
-                           && curblock->size() == 0) {
+                           && curblock->size() == 0 && !curblock->is_value_alternate()) {
                     /* Collapse into elif statement */
                     // Keep the common join when else is collapsed into elif.
                     const int join = curblock->end();
@@ -2141,6 +2141,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
 
+                const bool value_alternate = mod->verCompare(2, 7) == 0 && curblock->end() == pos &&
+                    curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 && !stack_hist.empty() &&
+                    stack.get_size() == stack_hist.top().get_size() + 1;
                 if (!stack_hist.empty()) {
                     if (stack.empty()) // if it's part of if-expression, TOS at the moment is the result of "if" part
                         stack = stack_hist.top();
@@ -2168,6 +2171,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             stack_hist.push(stack);
                         }
                         PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE, pos+offs);
+                        if (value_alternate)
+                            next->mark_value_alternate();
                         if (prev->inited() == ASTCondBlock::PRE_POPPED) {
                             next->init(ASTCondBlock::PRE_POPPED);
                         }

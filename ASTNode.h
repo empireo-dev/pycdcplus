@@ -586,11 +586,14 @@ public:
     virtual void init(int init) { m_inited = init; }
 
     void setEnd(int end) { m_end = end; }
+    bool is_value_alternate() const { return _value_alternate; }
+    void mark_value_alternate() { _value_alternate = true; }
 
 private:
     BlkType m_blktype;
     int m_end;
     list_t m_nodes;
+    bool _value_alternate = false;
 
 protected:
     int m_inited;   /* Is the block's definition "complete" */
