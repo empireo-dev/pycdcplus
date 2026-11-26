@@ -2898,7 +2898,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             const bool outer_alternate = forward && target > next_pos &&
                                 (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF) &&
                                 curblock->end() == next_pos;
-                            if (forward && !outer_alternate)
+                            bool handler_exit = false;
+                            if (forward && curblock->blktype() == ASTBlock::BLK_EXCEPT && !lookahead.atEof()) {
+                                int following, unused;
+                                int after = next_pos;
+                                bc_next(lookahead, mod, following, unused, after);
+                                handler_exit = following == Pyc::END_FINALLY && target > after;
+                            }
+                            if (forward && !outer_alternate && !handler_exit)
                                 bc_next(source, mod, opcode, operand, pos);
                         }
                     } else {
