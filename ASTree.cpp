@@ -182,8 +182,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         int stack_base;
         PycRef<ASTNode> left;
         ASTBinary::BinOp operation;
+        PycRef<ASTBlock> owner;
     };
     std::vector<ValueCondition> value_conditions;
+    const auto finish_value_condition = [&] {
+        const auto frame = value_conditions.back();
+        value_conditions.pop_back();
+        if (stack.get_size() != frame.stack_base + 1)
+            throw std::runtime_error("invalid value condition stack");
+        const auto right = StackPopTop(stack);
+        stack.push(new ASTBinary(frame.left, right, frame.operation));
+    };
     struct ComparisonChain {
         int cleanup;
         int base;
@@ -325,6 +334,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         curpos = pos;
         bc_next(source, mod, opcode, operand, pos);
 
+        // An else-arm value is complete before the enclosing ternary joins.
+        if (else_pop && curblock->blktype() == ASTBlock::BLK_ELSE) {
+            while (!value_conditions.empty() && value_conditions.back().end == curpos &&
+                   value_conditions.back().owner == curblock)
+                finish_value_condition();
+        }
+
         if (need_try && opcode != Pyc::SETUP_EXCEPT_A) {
             need_try = false;
 
@@ -375,14 +391,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         }
 
         // The join can follow a ternary; close its statement blocks first.
-        while (!value_conditions.empty() && value_conditions.back().end == curpos) {
-            const auto frame = value_conditions.back();
-            value_conditions.pop_back();
-            if (stack.get_size() != frame.stack_base + 1)
-                throw std::runtime_error("invalid value condition stack");
-            const auto right = StackPopTop(stack);
-            stack.push(new ASTBinary(frame.left, right, frame.operation));
-        }
+        while (!value_conditions.empty() && value_conditions.back().end == curpos)
+            finish_value_condition();
         if (!value_conditions.empty() && value_conditions.back().end < curpos)
             throw std::runtime_error("missed value condition join");
 
@@ -1421,7 +1431,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         if (!value_conditions.empty() && operand > value_conditions.back().end)
                             throw std::runtime_error("unsupported value condition nesting");
                         value_conditions.push_back({operand, stack.get_size(), left,
-                            opcode == Pyc::JUMP_IF_FALSE_OR_POP_A ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR});
+                            opcode == Pyc::JUMP_IF_FALSE_OR_POP_A ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR,
+                            curblock});
                         break;
                     }
                 }
@@ -1824,6 +1835,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::JUMP_FORWARD_A:
         case Pyc::INSTRUMENTED_JUMP_FORWARD_A:
             {
+                // The true arm's short circuit can jump straight to the
+                // ternary join. Finish that value before reading the false arm.
+                if (mod->verCompare(2, 7) == 0 && curblock->end() == pos && curblock->size() == 0 &&
+                    (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF)) {
+                    while (!value_conditions.empty() && value_conditions.back().end == int64_t(pos) + operand &&
+                           value_conditions.back().owner == curblock)
+                        finish_value_condition();
+                }
                 int offs = operand;
                 if (mod->verCompare(3, 10) >= 0)
                     offs *= sizeof(uint16_t); // // BPO-27129
