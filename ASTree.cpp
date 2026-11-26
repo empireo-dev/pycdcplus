@@ -1924,6 +1924,39 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     offs += pos;
                 }
 
+                bool starts_guarded_assertion = false;
+                if (mod->verCompare(2, 7) == 0 && neg && popped == ASTCondBlock::PRE_POPPED &&
+                    curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 &&
+                    curblock->end() == offs && offs > pos &&
+                    !curblock.cast<ASTCondBlock>()->negative()) {
+                    // The enclosing guard's false edge and the assertion's
+                    // success edges can share a destination. A trailing
+                    // zero-distance jump closes the enclosing guard.
+                    auto probe = source;
+                    int at = pos;
+                    TestedTerm next{};
+                    for (unsigned scanned = 0; scanned < 8 && at < offs; ++scanned) {
+                        auto after_test = probe;
+                        int end = at;
+                        if (read_next_test(after_test, mod, end, next) &&
+                            next.taken_when_true && next.taken == offs) {
+                            probe = after_test;
+                            at = end;
+                            continue;
+                        }
+                        int op, arg;
+                        bc_next(probe, mod, op, arg, at);
+                        if (op == Pyc::LOAD_GLOBAL_A && code->getName(arg)->isEqual("AssertionError") && at < offs) {
+                            bc_next(probe, mod, op, arg, at);
+                            if (op == Pyc::RAISE_VARARGS_A && arg == 1 && at < offs) {
+                                bc_next(probe, mod, op, arg, at);
+                                starts_guarded_assertion = op == Pyc::JUMP_FORWARD_A && arg == 0 && at == offs;
+                            }
+                        }
+                        break;
+                    }
+                }
+
                 bool nested_shared_join = false;
                 if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED &&
                     curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 &&
@@ -1992,7 +2025,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                     /* We don't store the stack for loops! Pop it! */
                     stack_hist.pop();
-                } else if (curblock->size() == 0 && curblock->end() <= offs && !nested_shared_join
+                } else if (curblock->size() == 0 && curblock->end() <= offs &&
+                           !nested_shared_join && !starts_guarded_assertion
                            // Only combine tested conditions when their actual edges meet.
                            && (!(mod->majorVer() == 2 && mod->minorVer() == 7 &&
                                  popped == ASTCondBlock::PRE_POPPED &&
@@ -2043,8 +2077,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     ifblk = new ASTCondBlock(top->blktype(), offs, newcond, neg);
                     ifblk->set_join(top->get_join());
                     ifblk->set_loop_start(top->get_loop_start());
+                    // A separate enclosing guard is not part of the assertion.
+                    if (top->is_guarded_assertion())
+                        ifblk->mark_guarded_assertion();
                     // Fold a surrounding common-false edge, e.g. a and (b or c).
-                    while (tested_conditions && !blocks.empty()) {
+                    while (tested_conditions && !ifblk->is_guarded_assertion() && !blocks.empty()) {
                         const auto parent = nxscriptpp_checked_block_top(blocks);
                         if (parent->size() != 0 || parent->end() != offs ||
                             parent->inited() != ASTCondBlock::PRE_POPPED ||
@@ -2194,6 +2231,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 if (popped)
                     ifblk->init(popped);
+                if (starts_guarded_assertion)
+                    ifblk->mark_guarded_assertion();
                 if (mod->verCompare(2, 7) == 0) {
                     ifblk->set_body_start(pos);
                     if (offs < pos)
@@ -3117,8 +3156,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     paramList.push_front(stack.top());
                     stack.pop();
                 }
+                bool assertion_end = curblock->end() == pos;
+                if (!assertion_end && mod->verCompare(2, 7) == 0 && curblock->end() == pos + 3 &&
+                    curblock->blktype() == ASTBlock::BLK_IF && curblock.cast<ASTCondBlock>()->negative() &&
+                    blocks.size() > 2 && !source.atEof()) {
+                    auto probe = source;
+                    int at = pos, next, arg;
+                    bc_next(probe, mod, next, arg, at);
+                    if (next == Pyc::JUMP_FORWARD_A && arg == 0 && at == curblock->end()) {
+                        blocks.pop();
+                        const auto parent = blocks.top();
+                        blocks.push(curblock);
+                        assertion_end = parent->blktype() == ASTBlock::BLK_IF && parent->end() == at;
+                    }
+                }
                 if (mod->verCompare(2, 7) == 0 && operand == 1 && curblock->blktype() == ASTBlock::BLK_IF &&
-                    curblock->size() == 0 && curblock->end() == pos && !stack_hist.empty()) {
+                    curblock->size() == 0 && assertion_end && !stack_hist.empty()) {
                     const auto raised = paramList.front();
                     auto constructor = raised;
                     const auto call = raised.try_cast<ASTCall>();

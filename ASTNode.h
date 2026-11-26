@@ -638,6 +638,8 @@ public:
     bool has_backward_test() const { return _backward_test; }
     void set_body_start(int offset) { _body_start = offset; }
     int get_body_start() const { return _body_start; }
+    bool is_guarded_assertion() const { return _guarded_assertion; }
+    void mark_guarded_assertion() { _guarded_assertion = true; }
 
 private:
     PycRef<ASTNode> m_cond;
@@ -647,6 +649,7 @@ private:
     int _loop_start = -1;
     bool _backward_test = false;
     int _body_start = -1;
+    bool _guarded_assertion = false;
     int _handler_entry = -1;
     bool _expect_binding = false;
     PycRef<ASTNode> _binding;
