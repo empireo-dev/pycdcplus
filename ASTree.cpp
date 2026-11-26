@@ -1708,6 +1708,32 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     offs += pos;
                 }
 
+                bool nested_shared_join = false;
+                if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED &&
+                    curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 &&
+                    curblock->end() == offs && offs - pos >= 6 && offs <= code->code()->length()) {
+                    // Two simple nested if statements can share a false edge
+                    // but still have distinct closing jumps at that edge.
+                    PycBuffer suffix(code->code()->value() + offs - 6, 6);
+                    int at = offs - 6, first, target, second, delta;
+                    bc_next(suffix, mod, first, target, at);
+                    if (first == Pyc::JUMP_ABSOLUTE_A && target == offs) {
+                        bc_next(suffix, mod, second, delta, at);
+                        if (second == Pyc::JUMP_FORWARD_A && delta == 0) {
+                            auto probe = source;
+                            int op, arg;
+                            for (at = pos; at < offs - 6; )
+                                bc_next(probe, mod, op, arg, at);
+                            if (at == offs - 6 && blocks.size() > 1) {
+                                nxscriptpp_checked_block_pop(blocks);
+                                const auto parent = nxscriptpp_checked_block_top(blocks);
+                                blocks.push(curblock);
+                                nested_shared_join = parent->blktype() == ASTBlock::BLK_WHILE;
+                            }
+                        }
+                    }
+                }
+
                 if (cond.type() == ASTNode::NODE_COMPARE
                         && cond.cast<ASTCompare>()->op() == ASTCompare::CMP_EXCEPTION) {
                     int except_end = offs;
@@ -1750,7 +1776,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                     /* We don't store the stack for loops! Pop it! */
                     stack_hist.pop();
-                } else if (curblock->size() == 0 && curblock->end() <= offs
+                } else if (curblock->size() == 0 && curblock->end() <= offs && !nested_shared_join
                            // Only combine tested conditions when their actual edges meet.
                            && (!(mod->majorVer() == 2 && mod->minorVer() == 7 &&
                                  popped == ASTCondBlock::PRE_POPPED &&
@@ -1982,12 +2008,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         bc_next(probe, mod, next, backedge, after);
                     else
                         next = Pyc::NOP;
-                    if (after == offs && (pos == offs || (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos))) {
+                    const bool redundant_forward = pos < offs && after == offs &&
+                        next == Pyc::JUMP_FORWARD_A && backedge == 0;
+                    if (after == offs && (pos == offs || redundant_forward ||
+                        (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos))) {
                         const auto branch = curblock;
                         nxscriptpp_checked_block_pop(blocks);
                         curblock = nxscriptpp_checked_block_top(blocks);
                         stack_hist.pop();
                         curblock->append(branch.cast<ASTNode>());
+                        if (redundant_forward && curblock->end() != offs) {
+                            source = probe;
+                            pos = after;
+                        }
                         break;
                     }
                 }
