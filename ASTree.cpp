@@ -2626,6 +2626,30 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::RETURN_VALUE:
         case Pyc::INSTRUMENTED_RETURN_VALUE_A:
             {
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_IF &&
+                    curblock->size() == 0 && curblock->end() == pos &&
+                    !value_conditions.empty() && value_conditions.back().owner == curblock &&
+                    !stack_hist.empty()) {
+                    const int join = value_conditions.back().end;
+                    PycBuffer target(code->code()->value() + join, code->code()->length() - join);
+                    int next, unused, after = join;
+                    bc_next(target, mod, next, unused, after);
+                    if (next == Pyc::RETURN_VALUE && target.atEof()) {
+                        while (!value_conditions.empty() && value_conditions.back().end == join &&
+                               value_conditions.back().owner == curblock)
+                            finish_value_condition();
+                        const auto branch = curblock;
+                        stack_hist.pop();
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
+                        curblock->append(branch.cast<ASTNode>());
+                        stack_hist.push(stack);
+                        curblock = new ASTBlock(ASTBlock::BLK_ELSE, join);
+                        curblock->init(ASTCondBlock::PRE_POPPED);
+                        blocks.push(curblock);
+                        break;
+                    }
+                }
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
                 curblock->append(new ASTReturn(value));
