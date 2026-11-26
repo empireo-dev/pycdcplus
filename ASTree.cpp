@@ -4280,7 +4280,8 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         // about, and would add extra code for re-compilation anyway.
         // We strip these lines out here, and then add a "pass" statement
         // if the cleaned up code is empty
-        if (clean->nodes().front().type() == ASTNode::NODE_STORE) {
+        const bool class_body = printClassDocstring && !code.isIdent(mod->code());
+        if (class_body && !clean->nodes().empty() && clean->nodes().front().type() == ASTNode::NODE_STORE) {
             PycRef<ASTStore> store = clean->nodes().front().cast<ASTStore>();
             if (store->src().type() == ASTNode::NODE_NAME
                     && store->dest().type() == ASTNode::NODE_NAME) {
@@ -4294,7 +4295,8 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
                 }
             }
         }
-        if (clean->nodes().front().type() == ASTNode::NODE_STORE) {
+        if (class_body && mod->verCompare(3, 3) >= 0 && !clean->nodes().empty() &&
+            clean->nodes().front().type() == ASTNode::NODE_STORE) {
             PycRef<ASTStore> store = clean->nodes().front().cast<ASTStore>();
             if (store->src().type() == ASTNode::NODE_OBJECT
                     && store->dest().type() == ASTNode::NODE_NAME) {
