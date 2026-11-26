@@ -2975,7 +2975,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             curblock->append(new ASTAnnotatedVar(subscr, src));
                         }
                     } else {
-                        if (dest.type() == ASTNode::NODE_MAP) {
+                        if (dest.type() == ASTNode::NODE_MAP && mod->verCompare(2, 7) != 0) {
                             dest.cast<ASTMap>()->add(subscr, src);
                         } else if (src.type() == ASTNode::NODE_CHAINSTORE) {
                             append_to_chain_store(src, new ASTSubscr(dest, subscr), stack, curblock);
