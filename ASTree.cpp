@@ -1356,14 +1356,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
                         if (container && container->get_shared_exit() >= 0)
                             container->setEnd(pos);
-                        if (curblock->size() != 0 || (container && container->get_shared_exit() >= 0)) {
+                        const bool before_else = mod->verCompare(2, 7) == 0 && container &&
+                            container->end() == pos && prev->end() > pos && !container->hasFinally();
+                        if (curblock->size() != 0 || before_else || (container && container->get_shared_exit() >= 0)) {
                             nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
                         }
 
                         curblock = nxscriptpp_checked_block_top(blocks);
 
                         /* Turn it into an else statement. */
-                        if (curblock->end() != pos || curblock.cast<ASTContainerBlock>()->hasFinally()) {
+                        if (before_else || curblock->end() != pos || curblock.cast<ASTContainerBlock>()->hasFinally()) {
                             PycRef<ASTBlock> elseblk = new ASTBlock(ASTBlock::BLK_ELSE, prev->end());
                             elseblk->init();
                             blocks.push(elseblk);
@@ -2145,6 +2147,25 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 const bool value_alternate = mod->verCompare(2, 7) == 0 && curblock->end() == pos &&
                     curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 && !stack_hist.empty() &&
                     stack.get_size() == stack_hist.top().get_size() + 1;
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT &&
+                    blocks.size() > 1 && operand > 1 && !source.atEof()) {
+                    auto probe = source;
+                    int after = pos, next, arg;
+                    bc_next(probe, mod, next, arg, after);
+                    if (next == Pyc::END_FINALLY) {
+                        const auto handler = curblock;
+                        nxscriptpp_checked_block_pop(blocks);
+                        const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
+                        blocks.push(handler);
+                        if (container && container->end() == after && !container->hasFinally()) {
+                            // The handler skips the else suite, while the
+                            // normal try exit enters it after END_FINALLY.
+                            handler->setEnd(pos + offs);
+                            break;
+                        }
+                    }
+                }
+
                 if (!stack_hist.empty()) {
                     if (stack.empty()) // if it's part of if-expression, TOS at the moment is the result of "if" part
                         stack = stack_hist.top();
