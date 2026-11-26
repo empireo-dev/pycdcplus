@@ -374,6 +374,32 @@ static PycRef<ASTNode> build_test_expression(const TestedCondition& condition)
     return result.back();
 }
 
+static bool is_conditional_suite(const PycRef<ASTBlock>& block)
+{
+    return block->blktype() == ASTBlock::BLK_IF || block->blktype() == ASTBlock::BLK_ELIF;
+}
+
+static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset)
+{
+    const auto bytes = code.code();
+    for (unsigned hops = 0; hops < 8; ++hops) {
+        if (offset < 0 || offset > bytes->length())
+            return {};
+        if (offset == bytes->length())
+            return offset;
+        PycBuffer probe(bytes->value() + offset, bytes->length() - offset);
+        int pos = offset, op, arg;
+        bc_next(probe, mod, op, arg, pos);
+        if (op != Pyc::JUMP_ABSOLUTE_A && op != Pyc::JUMP_FORWARD_A)
+            return offset;
+        const int64_t target = op == Pyc::JUMP_FORWARD_A ? int64_t(pos) + arg : arg;
+        if (target <= offset || target > bytes->length())
+            return {};
+        offset = static_cast<int>(target);
+    }
+    return {};
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool hidden_comprehension = false,
@@ -2284,6 +2310,33 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(3, 10) >= 0)
                     offs *= sizeof(uint16_t); // // BPO-27129 
 
+                if (mod->verCompare(2, 7) == 0 && offs > pos && is_conditional_suite(curblock) &&
+                    curblock->end() != pos && curblock->size() != 0 && blocks.size() > 2) {
+                    // Threaded tests inside one arm can jump directly to the
+                    // enclosing join. Attribute this delimiter to the suite
+                    // whose alternate starts at the instruction after it.
+                    auto enclosing = blocks;
+                    const auto join = forward_destination(*code, mod, offs);
+                    unsigned closed = 0;
+                    while (join && enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
+                           enclosing.top()->end() != pos &&
+                           forward_destination(*code, mod, enclosing.top()->end()) == join) {
+                        enclosing.pop();
+                        ++closed;
+                    }
+                    if (closed && enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
+                        enclosing.top()->end() == pos && stack_hist.size() > closed) {
+                        for (unsigned i = 0; i < closed; ++i) {
+                            const auto branch = curblock;
+                            blocks.pop();
+                            curblock = blocks.top();
+                            stack = stack_hist.top();
+                            stack_hist.pop();
+                            curblock->append(branch.cast<ASTNode>());
+                        }
+                    }
+                }
+
                 const auto block_type = curblock->blktype();
                 const bool empty_alternate = block_type == ASTBlock::BLK_ELSE &&
                     curblock->size() == 0 && !curblock->is_value_alternate();
@@ -3312,6 +3365,24 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 curblock->append(new ASTReturn(value));
 
+                bool terminal_elif_before_parent_jump = false;
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELIF &&
+                    curblock->end() > pos && blocks.size() > 2 && !source.atEof()) {
+                    auto probe = source;
+                    int at = pos, next, arg;
+                    bc_next(probe, mod, next, arg, at);
+                    const int64_t target = next == Pyc::JUMP_FORWARD_A ? int64_t(at) + arg : arg;
+                    if ((next == Pyc::JUMP_FORWARD_A || next == Pyc::JUMP_ABSOLUTE_A) &&
+                        target > at && target <= code->code()->length()) {
+                        blocks.pop();
+                        const auto parent = blocks.top();
+                        blocks.push(curblock);
+                        const auto join = forward_destination(*code, mod, static_cast<int>(target));
+                        terminal_elif_before_parent_jump = join && is_conditional_suite(parent) &&
+                            parent->end() == at && forward_destination(*code, mod, curblock->end()) == join;
+                    }
+                }
+
                 // A terminal elif still has an alternate path before its join.
                 if (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                     curblock->blktype() == ASTBlock::BLK_ELIF &&
@@ -3331,6 +3402,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     curblock = alternate;
                 } else if ((curblock->blktype() == ASTBlock::BLK_IF
                         || curblock->blktype() == ASTBlock::BLK_ELSE
+                        || terminal_elif_before_parent_jump
                         || (mod->majorVer() == 2 && mod->minorVer() == 7 &&
                             curblock->blktype() == ASTBlock::BLK_EXCEPT))
                         && stack_hist.size()
@@ -3353,9 +3425,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 (next_opcode == Pyc::JUMP_ABSOLUTE_A && next_operand >= next_pos);
                             const int64_t target = next_opcode == Pyc::JUMP_FORWARD_A ?
                                 int64_t(next_pos) + next_operand : next_operand;
+                            bool closes_outer_suite = is_conditional_suite(curblock);
+                            if (forward && target > next_pos && curblock->end() == next_pos &&
+                                curblock->blktype() == ASTBlock::BLK_ELSE && !curblock->is_value_alternate() &&
+                                blocks.size() > 2) {
+                                blocks.pop();
+                                const auto parent = blocks.top();
+                                blocks.push(curblock);
+                                closes_outer_suite = is_conditional_suite(parent) && parent->end() == next_pos;
+                            }
                             const bool outer_alternate = forward && target > next_pos &&
-                                (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF) &&
-                                curblock->end() == next_pos;
+                                closes_outer_suite && curblock->end() == next_pos;
                             bool handler_exit = false;
                             if (forward && curblock->blktype() == ASTBlock::BLK_EXCEPT && !lookahead.atEof()) {
                                 int following, unused;
