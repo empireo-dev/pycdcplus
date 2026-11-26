@@ -1486,6 +1486,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
                     nxscriptpp_checked_block_pop(blocks);
                     ifblk = new ASTCondBlock(top->blktype(), offs, cond, neg);
+                    if (mod->verCompare(2, 7) == 0) {
+                        ifblk->set_join(top->end());
+                        ifblk->set_loop_start(top.cast<ASTCondBlock>()->get_loop_start());
+                    }
 
                     /* We don't store the stack for loops! Pop it! */
                     stack_hist.pop();
@@ -1539,6 +1543,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                     ifblk = new ASTCondBlock(top->blktype(), offs, newcond, neg);
                     ifblk->set_join(top->get_join());
+                    ifblk->set_loop_start(top->get_loop_start());
                     // Fold a surrounding common-false edge, e.g. a and (b or c).
                     while (tested_conditions && !blocks.empty()) {
                         const auto parent = nxscriptpp_checked_block_top(blocks);
@@ -1572,6 +1577,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         nxscriptpp_checked_block_pop(blocks);
                         ifblk = new ASTCondBlock(outer->blktype(), offs, newcond, false);
                         ifblk->set_join(outer->get_join());
+                        ifblk->set_loop_start(outer->get_loop_start());
                     }
                 } else if (curblock->blktype() == ASTBlock::BLK_FOR
                             && curblock.cast<ASTIterBlock>()->isComprehension()
@@ -1668,8 +1674,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             const auto branch = curblock;
                             nxscriptpp_checked_block_pop(blocks);
                             const auto loop = nxscriptpp_checked_block_top(blocks);
-                            if (loop->blktype() == ASTBlock::BLK_FOR &&
-                                !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs) {
+                            const bool for_head = loop->blktype() == ASTBlock::BLK_FOR &&
+                                !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs;
+                            const bool while_head = loop->blktype() == ASTBlock::BLK_WHILE &&
+                                loop.cast<ASTCondBlock>()->get_loop_start() == offs;
+                            if (for_head || while_head) {
                                 stack = stack_hist.top();
                                 stack_hist.pop();
                                 loop->append(branch.cast<ASTNode>());
@@ -1678,6 +1687,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             }
                             blocks.push(branch);
                         }
+                    }
+                    if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_WHILE &&
+                        curblock.cast<ASTCondBlock>()->get_loop_start() == offs && !source.atEof()) {
+                        auto probe = source;
+                        int after = pos, next, arg;
+                        bc_next(probe, mod, next, arg, after);
+                        if (next == Pyc::POP_BLOCK)
+                            break;
                     }
                     if (curblock->blktype() == ASTBlock::BLK_FOR) {
                         bool is_jump_to_start = offs == curblock.cast<ASTIterBlock>()->start();
@@ -2189,6 +2206,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     curblock->append(tmp.cast<ASTNode>());
                 }
 
+                if (mod->verCompare(2, 7) == 0 && tmp->blktype() == ASTBlock::BLK_WHILE &&
+                    tmp.cast<ASTCondBlock>()->get_join() > pos) {
+                    stack_hist.push(stack);
+                    PycRef<ASTBlock> alternate = new ASTBlock(ASTBlock::BLK_ELSE, tmp.cast<ASTCondBlock>()->get_join());
+                    alternate->init();
+                    blocks.push(alternate);
+                    curblock = alternate;
+                }
                 if (tmp->blktype() == ASTBlock::BLK_FOR && tmp->end() >= pos) {
                     stack_hist.push(stack);
 
@@ -2600,7 +2625,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::SETUP_LOOP_A:
             {
-                PycRef<ASTBlock> next = new ASTCondBlock(ASTBlock::BLK_WHILE, pos+operand, NULL, false);
+                PycRef<ASTCondBlock> next = new ASTCondBlock(ASTBlock::BLK_WHILE, pos+operand, NULL, false);
+                if (mod->verCompare(2, 7) == 0)
+                    next->set_loop_start(pos);
                 blocks.push(next.cast<ASTBlock>());
                 curblock = nxscriptpp_checked_block_top(blocks);
             }

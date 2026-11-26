@@ -594,12 +594,15 @@ public:
     void set_binding(PycRef<ASTNode> target) { _binding = std::move(target); _expect_binding = false; }
     PycRef<ASTNode> get_binding() const { return _binding; }
     void set_join(int join) { _join = join; }
+    void set_loop_start(int start) { _loop_start = start; }
+    int get_loop_start() const { return _loop_start; }
 
 private:
     PycRef<ASTNode> m_cond;
     bool m_negative;
     // Common exit of an elif chain, distinct from the next false branch.
     int _join = 0;
+    int _loop_start = -1;
     int _handler_entry = -1;
     bool _expect_binding = false;
     PycRef<ASTNode> _binding;
