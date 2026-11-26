@@ -3972,6 +3972,18 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     }
                 }
             }
+            if (mod->verCompare(2, 7) == 0) {
+                if (code_src->flags() & PycCode::CO_VARARGS) {
+                    if (narg)
+                        pyc_output << ", ";
+                    pyc_output << "*" << code_src->getLocal(narg++)->value();
+                }
+                if (code_src->flags() & PycCode::CO_VARKEYWORDS) {
+                    if (narg)
+                        pyc_output << ", ";
+                    pyc_output << "**" << code_src->getLocal(narg)->value();
+                }
+            }
             pyc_output << ": ";
 
             inLambda = true;
