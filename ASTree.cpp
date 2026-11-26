@@ -5437,8 +5437,15 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
                     code->name()->isEqual("<lambda>") && !(code->flags() & PycCode::CO_GENERATOR) &&
                     ret->rettype() == ASTReturn::RETURN &&
                     (ret->value() == NULL || (retObj && retObj->object().type() == PycObject::TYPE_NONE));
-                if (!lambda_none)
-                    clean->removeLast();  // Implicit function return, but a lambda needs its value.
+                bool follows_return = false;
+                if (mod->verCompare(2, 7) == 0 && printDocstringAndGlobals && clean->nodes().size() >= 2) {
+                    const auto previous = std::next(clean->nodes().rbegin())->try_cast<ASTReturn>();
+                    follows_return = previous && previous->rettype() == ASTReturn::RETURN;
+                }
+                // CPython does not append an implicit return immediately
+                // after a return in the same basic block.
+                if (!lambda_none && !follows_return)
+                    clean->removeLast();
             }
         }
     }
