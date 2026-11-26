@@ -3276,6 +3276,29 @@ static void append_to_chain_store(const PycRef<ASTNode> &chainStore,
     }
 }
 
+static int binary_precedence(int op)
+{
+    switch (op) {
+    case ASTBinary::BIN_ATTR: return 0;
+    case ASTBinary::BIN_POWER: return 1;
+    case ASTBinary::BIN_MAT_MULTIPLY:
+    case ASTBinary::BIN_MULTIPLY:
+    case ASTBinary::BIN_DIVIDE:
+    case ASTBinary::BIN_FLOOR_DIVIDE:
+    case ASTBinary::BIN_MODULO: return 2;
+    case ASTBinary::BIN_ADD:
+    case ASTBinary::BIN_SUBTRACT: return 3;
+    case ASTBinary::BIN_LSHIFT:
+    case ASTBinary::BIN_RSHIFT: return 4;
+    case ASTBinary::BIN_AND: return 5;
+    case ASTBinary::BIN_XOR: return 6;
+    case ASTBinary::BIN_OR: return 7;
+    case ASTBinary::BIN_LOG_AND: return 8;
+    case ASTBinary::BIN_LOG_OR: return 9;
+    default: return 10; // Augmented assignments already delimit the RHS.
+    }
+}
+
 static int cmp_prec(PycRef<ASTNode> parent, PycRef<ASTNode> child)
 {
     /* Determine whether the parent has higher precedence than therefore
@@ -3289,18 +3312,12 @@ static int cmp_prec(PycRef<ASTNode> parent, PycRef<ASTNode> child)
         PycRef<ASTBinary> binChild = child.cast<ASTBinary>();
         if (parent.type() == ASTNode::NODE_BINARY) {
             PycRef<ASTBinary> binParent = parent.cast<ASTBinary>();
-            if (binParent->op() == ASTBinary::BIN_POWER &&
-                binChild->op() == ASTBinary::BIN_POWER && binParent->left().isIdent(child))
-                return 1; // Python exponentiation associates to the right.
-            if (binParent->right() == child) {
-                if (binParent->op() == ASTBinary::BIN_SUBTRACT &&
-                    binChild->op() == ASTBinary::BIN_ADD)
-                    return 1;
-                else if (binParent->op() == ASTBinary::BIN_DIVIDE &&
-                         binChild->op() == ASTBinary::BIN_MULTIPLY)
-                    return 1;
-            }
-            return binChild->op() - binParent->op();
+            const int difference = binary_precedence(binChild->op()) - binary_precedence(binParent->op());
+            if (difference != 0)
+                return difference;
+            // Equal precedence groups associate left, except exponentiation.
+            const bool left_child = binParent->left().isIdent(child);
+            return binParent->op() == ASTBinary::BIN_POWER ? left_child : !left_child;
         }
         else if (parent.type() == ASTNode::NODE_COMPARE)
             return (binChild->op() == ASTBinary::BIN_LOG_AND ||
