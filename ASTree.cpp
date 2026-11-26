@@ -506,10 +506,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     int line_cursor = 0;
     int line_offset = 0;
     int latest_line_start = -1;
-    const auto has_new_test_line = [&](int previous, int current) {
+    const auto line_start_at = [&](int current) {
         const auto lines = code->lnTable();
-        if (previous < 0 || !lines)
-            return false;
+        if (!lines)
+            return -1;
         const auto* table = reinterpret_cast<const unsigned char*>(lines->value());
         while (line_cursor + 1 < lines->length() && table[line_cursor] <= current - line_offset) {
             line_offset += table[line_cursor];
@@ -517,7 +517,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 latest_line_start = line_offset;
             line_cursor += 2;
         }
-        return latest_line_start > previous;
+        return latest_line_start;
     };
     if (!hidden_comprehension)
         read_tuple_parameters(code, mod, source, pos);
@@ -2009,6 +2009,21 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 bool starts_elif = mod->verCompare(2, 7) != 0 ||
                     curblock->inited() == ASTCondBlock::PRE_POPPED;
+                // A complete nested if can finish before the surrounding
+                // else suite. Its own zero-distance jump marks that join.
+                if (mod->verCompare(2, 7) == 0 && starts_elif &&
+                    curblock->blktype() == ASTBlock::BLK_ELSE && curblock->size() == 0 &&
+                    popped == ASTCondBlock::PRE_POPPED && operand - pos >= 3 &&
+                    operand < curblock->end() && operand <= code->code()->length()) {
+                    const auto* suffix = reinterpret_cast<const unsigned char*>(code->code()->value() + operand - 3);
+                    if (Pyc::ByteToOpcode(2, 7, suffix[0]) == Pyc::JUMP_FORWARD_A && suffix[1] == 0 && suffix[2] == 0) {
+                        auto probe = source;
+                        int at = pos, next, arg;
+                        while (at < operand - 3)
+                            bc_next(probe, mod, next, arg, at);
+                        starts_elif = at != operand - 3;
+                    }
+                }
                 // An else suite may start with a conditional value. A
                 // statement branch leaves no operand at its closing jump.
                 if (mod->verCompare(2, 7) == 0 && starts_elif &&
@@ -2091,7 +2106,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     const auto* closing = reinterpret_cast<const unsigned char*>(bytes->value() + offs - 3);
                     if (Pyc::ByteToOpcode(2, 7, closing[0]) == Pyc::JUMP_FORWARD_A &&
                         closing[1] == 0 && closing[2] == 0) {
-                        const bool new_line = has_new_test_line(prior_test, curpos);
+                        const bool new_line = prior_test >= 0 && line_start_at(curpos) > prior_test;
                         // Confirm that the closing jump is on an instruction
                         // boundary and follows an independent inner exit.
                         auto probe = source;
@@ -2506,7 +2521,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (offs < pos) {
                     if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
                         curblock->end() == pos && !stack_hist.empty() && blocks.size() > 1 &&
-                        curblock->size() != 0 && stack.get_size() == stack_hist.top().get_size()) {
+                        curblock->size() != 0 && stack.get_size() == stack_hist.top().get_size() &&
+                        line_start_at(curpos) != curpos) {
                         const auto branch = curblock;
                         blocks.pop();
                         const auto loop = blocks.top();
