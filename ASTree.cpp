@@ -2139,6 +2139,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
 
                     stack.push(new ASTBinary(name, new ASTName(code->getName(operand)), ASTBinary::BIN_ATTR));
+                } else if (mod->verCompare(2, 7) == 0) {
+                    name.cast<ASTImport>()->mark_dotted_alias();
                 }
             }
             break;
@@ -4267,7 +4269,10 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     pyc_output << "import ";
                     PycRef<ASTNode> import_name = import->name();
                     print_src(import_name, mod, pyc_output);
-                    if (!dest.cast<ASTName>()->name()->isEqual(import_name.cast<ASTName>()->name().cast<PycObject>())) {
+                    const auto& imported = import_name.cast<ASTName>()->name()->strValue();
+                    const auto& binding = dest.cast<ASTName>()->name()->strValue();
+                    const auto implicit = mod->verCompare(2, 7) == 0 ? imported.substr(0, imported.find('.')) : imported;
+                    if (import->has_dotted_alias() || binding != implicit) {
                         pyc_output << " as ";
                         print_src(dest, mod, pyc_output);
                     }

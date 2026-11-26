@@ -345,6 +345,8 @@ public:
           m_level(level) { }
 
     int level() const { return m_level; }
+    void mark_dotted_alias() { _dotted_alias = true; }
+    bool has_dotted_alias() const { return _dotted_alias; }
 
     PycRef<ASTNode> name() const { return m_name; }
     list_t stores() const { return m_stores; }
@@ -358,6 +360,7 @@ private:
 
     PycRef<ASTNode> m_fromlist;
     int m_level;
+    bool _dotted_alias = false;
 };
 
 
