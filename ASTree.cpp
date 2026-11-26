@@ -1627,6 +1627,47 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     popped = ASTCondBlock::PRE_POPPED;
                 }
 
+                bool starts_elif = mod->verCompare(2, 7) != 0 ||
+                    curblock->inited() == ASTCondBlock::PRE_POPPED;
+                // An argument expression inside else has a live operand below
+                // its test and a value-producing edge across its alternate.
+                if (mod->verCompare(2, 7) == 0 && starts_elif &&
+                    curblock->blktype() == ASTBlock::BLK_ELSE && curblock->size() == 0 &&
+                    popped == ASTCondBlock::PRE_POPPED && !stack_hist.empty() &&
+                    stack.get_size() > stack_hist.top().get_size() &&
+                    operand > pos && operand < code->code()->length()) {
+                    auto probe = source;
+                    int at = pos, next, arg;
+                    bool has_value = false;
+                    for (int scanned = 0; at < operand && scanned < 16; ++scanned) {
+                        bc_next(probe, mod, next, arg, at);
+                        switch (next) {
+                        case Pyc::LOAD_CONST_A:
+                        case Pyc::LOAD_FAST_A:
+                        case Pyc::LOAD_DEREF_A:
+                        case Pyc::LOAD_GLOBAL_A:
+                        case Pyc::LOAD_NAME_A:
+                            has_value = true;
+                            continue;
+                        case Pyc::LOAD_ATTR_A:
+                            if (has_value)
+                                continue;
+                            break;
+                        case Pyc::JUMP_IF_FALSE_OR_POP_A:
+                        case Pyc::JUMP_IF_TRUE_OR_POP_A:
+                            if (at == operand && has_value && arg > at)
+                                starts_elif = false;
+                            break;
+                        case Pyc::JUMP_FORWARD_A:
+                            if (at == operand && has_value && arg > 0)
+                                starts_elif = false;
+                            break;
+                        default:
+                            break;
+                        }
+                        break;
+                    }
+                }
                 /* Store the current stack for the else statement(s) */
                 stack_hist.push(stack);
 
@@ -1675,8 +1716,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     if (mod->verCompare(2, 7) == 0)
                         ifblk->set_handler_entry(pos);
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
-                           && curblock->size() == 0 && !curblock->is_value_alternate()
-                           && (mod->verCompare(2, 7) != 0 || curblock->inited() == ASTCondBlock::PRE_POPPED)) {
+                           && curblock->size() == 0 && !curblock->is_value_alternate() && starts_elif) {
                     // Only a conditional alternate can be rendered as elif.
                     // Keep the common join when else is collapsed into elif.
                     const int join = curblock->end();
