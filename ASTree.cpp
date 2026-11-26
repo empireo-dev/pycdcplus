@@ -1522,6 +1522,26 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             comprehension_alternatives.pop_back();
                         }
                     }
+                    bool value_branch = false;
+                    if (mod->verCompare(2, 7) == 0 && !neg && offs > pos && offs < code->code()->length()) {
+                        // The true operand finishes with a forward jump over the false operand.
+                        auto lookahead = source;
+                        int at = pos;
+                        while (at < offs) {
+                            int op, arg;
+                            bc_next(lookahead, mod, op, arg, at);
+                            if (at == offs && op == Pyc::JUMP_FORWARD_A && arg > 0 &&
+                                static_cast<int64_t>(at) + arg < code->code()->length())
+                                value_branch = true;
+                        }
+                    }
+                    if (value_branch) {
+                        ifblk = new ASTCondBlock(ASTBlock::BLK_IF, offs, cond, neg);
+                        ifblk->init(popped);
+                        blocks.push(ifblk.cast<ASTBlock>());
+                        curblock = ifblk.cast<ASTBlock>();
+                        break;
+                    }
                     if (hidden_comprehension || (mod->verCompare(2, 7) == 0 && offs == loop->start())) {
                         if (offs != loop->start())
                             throw std::runtime_error("unsupported generator filter edge");
