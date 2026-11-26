@@ -4078,16 +4078,8 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
         break;
     case ASTNode::NODE_TERNARY:
         {
-            /* parenthesis might be needed
-             * 
-             * when if-expr is part of numerical expression, ternary has the LOWEST precedence
-             *     print(a + b if False else c)
-             * output is c, not a+c (a+b is calculated first)
-             * 
-             * but, let's not add parenthesis - to keep the source as close to original as possible in most cases
-             */
             PycRef<ASTTernary> ternary = node.cast<ASTTernary>();
-            //pyc_output << "(";
+            pyc_output << "(";
             print_src(ternary->if_expr(), mod, pyc_output);
             const auto if_block = ternary->if_block().cast<ASTCondBlock>();
             pyc_output << " if ";
@@ -4096,7 +4088,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             print_src(if_block->cond(), mod, pyc_output);
             pyc_output << " else ";
             print_src(ternary->else_expr(), mod, pyc_output);
-            //pyc_output << ")";
+            pyc_output << ")";
         }
         break;
     default:
