@@ -2101,6 +2101,21 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                 }
 
+                bool loop_tail_disjunction = false;
+                if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED &&
+                    is_conditional_suite(curblock) && curblock->size() == 0 &&
+                    curblock->end() == pos && offs < curpos && !neg &&
+                    curblock.cast<ASTCondBlock>()->negative() && blocks.size() > 1) {
+                    // The false edge of a tail test can be threaded to
+                    // FOR_ITER while the preceding true edge enters its body.
+                    blocks.pop();
+                    const auto loop = blocks.top();
+                    blocks.push(curblock);
+                    loop_tail_disjunction = loop->blktype() == ASTBlock::BLK_FOR &&
+                        !loop.cast<ASTIterBlock>()->isComprehension() &&
+                        loop.cast<ASTIterBlock>()->start() == offs;
+                }
+
                 if (nested_shared_join)
                     curblock.cast<ASTCondBlock>()->mark_separate_body_test();
 
@@ -2146,7 +2161,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                     /* We don't store the stack for loops! Pop it! */
                     stack_hist.pop();
-                } else if (curblock->size() == 0 && curblock->end() <= offs &&
+                } else if (curblock->size() == 0 && (curblock->end() <= offs || loop_tail_disjunction) &&
                            !nested_shared_join && !starts_guarded_assertion
                            // Only combine tested conditions when their actual edges meet.
                            && (!(mod->majorVer() == 2 && mod->minorVer() == 7 &&
