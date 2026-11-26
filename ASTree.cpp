@@ -291,6 +291,98 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         }
     };
 
+    // The 2.7 peephole optimizer replaces a two- or three-item
+    // BUILD_TUPLE/UNPACK_SEQUENCE assignment with stack rotations.
+    const auto recover_rotated_assignment = [&](int count) {
+        if (mod->verCompare(2, 7) != 0 || unpack != 0 || stack.get_size() < count)
+            return false;
+        auto probe = source;
+        int after = pos, next, arg;
+        if (count == 3) {
+            if (probe.atEof())
+                return false;
+            bc_next(probe, mod, next, arg, after);
+            if (next != Pyc::ROT_TWO)
+                return false;
+        }
+        const auto assignments = probe;
+        const int assignment_pos = after;
+
+        int stores = 0, loaded = 0;
+        for (int scanned = 0; scanned < 32 && stores < count && !probe.atEof(); ++scanned) {
+            bc_next(probe, mod, next, arg, after);
+            int target_operands = -1;
+            switch (next) {
+            case Pyc::LOAD_CONST_A:
+            case Pyc::LOAD_FAST_A:
+            case Pyc::LOAD_NAME_A:
+            case Pyc::LOAD_GLOBAL_A:
+            case Pyc::LOAD_DEREF_A:
+                ++loaded;
+                break;
+            case Pyc::LOAD_ATTR_A:
+                if (loaded == 0)
+                    return false;
+                break;
+            case Pyc::BINARY_SUBSCR:
+                if (loaded < 2)
+                    return false;
+                --loaded;
+                break;
+            case Pyc::BUILD_TUPLE_A:
+                if (arg < 0 || arg > loaded)
+                    return false;
+                loaded += 1 - arg;
+                break;
+            case Pyc::STORE_FAST_A:
+            case Pyc::STORE_NAME_A:
+            case Pyc::STORE_GLOBAL_A:
+            case Pyc::STORE_DEREF_A:
+                target_operands = 0;
+                break;
+            case Pyc::STORE_ATTR_A:
+            case Pyc::STORE_SLICE_0:
+                target_operands = 1;
+                break;
+            case Pyc::STORE_SUBSCR:
+            case Pyc::STORE_SLICE_1:
+            case Pyc::STORE_SLICE_2:
+                target_operands = 2;
+                break;
+            case Pyc::STORE_SLICE_3:
+                target_operands = 3;
+                break;
+            default:
+                return false;
+            }
+            if (target_operands >= 0) {
+                if (loaded != target_operands)
+                    return false;
+                loaded = 0;
+                ++stores;
+            }
+        }
+        if (stores != count)
+            return false;
+
+        ASTTuple::value_t values;
+        values.reserve(count);
+        for (int i = count; i > 0; --i) {
+            const auto value = stack.top(i);
+            if (value.type() == ASTNode::NODE_CHAINSTORE)
+                return false;
+            values.push_back(value);
+        }
+        for (int i = 0; i < count; ++i)
+            stack.pop();
+        stack.push(new ASTTuple(std::move(values)));
+        stack.push(new ASTTuple({}));
+        unpack = count;
+        source = assignments;
+        pos = assignment_pos;
+        return true;
+    };
+
     if (mod->verCompare(3, 11) >= 0) {
         exception_entries = code->exceptionTableEntries();
     }
@@ -2781,6 +2873,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::ROT_TWO:
             {
+                if (recover_rotated_assignment(2))
+                    break;
                 PycRef<ASTNode> one = stack.top();
                 stack.pop();
                 if (stack.top().type() == ASTNode::NODE_CHAINSTORE) {
@@ -2795,6 +2889,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::ROT_THREE:
             {
+                if (recover_rotated_assignment(3))
+                    break;
                 PycRef<ASTNode> one = stack.top();
                 stack.pop();
                 PycRef<ASTNode> two = stack.top();
