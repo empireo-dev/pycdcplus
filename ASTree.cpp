@@ -2883,10 +2883,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             {
                 PycRef<ASTNode> dest = stack.top();
                 stack.pop();
-                PycRef<ASTNode> value = stack.top();
-                stack.pop();
-
                 PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE0));
+                if (unpack) {
+                    append_unpack_target(target);
+                    break;
+                }
+                const auto value = StackPopTop(stack);
                 if (!bind_store_target(mod, curblock, value, target))
                     curblock->append(new ASTStore(value, target));
             }
@@ -2897,10 +2899,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 PycRef<ASTNode> dest = stack.top();
                 stack.pop();
-                PycRef<ASTNode> value = stack.top();
-                stack.pop();
-
                 PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE1, upper));
+                if (unpack) {
+                    append_unpack_target(target);
+                    break;
+                }
+                const auto value = StackPopTop(stack);
                 if (!bind_store_target(mod, curblock, value, target))
                     curblock->append(new ASTStore(value, target));
             }
@@ -2911,10 +2915,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 PycRef<ASTNode> dest = stack.top();
                 stack.pop();
-                PycRef<ASTNode> value = stack.top();
-                stack.pop();
-
                 PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE2, NULL, lower));
+                if (unpack) {
+                    append_unpack_target(target);
+                    break;
+                }
+                const auto value = StackPopTop(stack);
                 if (!bind_store_target(mod, curblock, value, target))
                     curblock->append(new ASTStore(value, target));
             }
@@ -2927,10 +2933,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 PycRef<ASTNode> dest = stack.top();
                 stack.pop();
-                PycRef<ASTNode> value = stack.top();
-                stack.pop();
-
                 PycRef<ASTNode> target = new ASTSubscr(dest, new ASTSlice(ASTSlice::SLICE3, upper, lower));
+                if (unpack) {
+                    append_unpack_target(target);
+                    break;
+                }
+                const auto value = StackPopTop(stack);
                 if (!bind_store_target(mod, curblock, value, target))
                     curblock->append(new ASTStore(value, target));
             }
