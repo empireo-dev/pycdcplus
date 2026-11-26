@@ -1491,6 +1491,32 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::END_FINALLY:
             {
+                const auto continue_protected_body = [&](const PycRef<ASTContainerBlock>& inner,
+                                                         bool has_handler_snapshot = false) {
+                    if (mod->verCompare(2, 7) != 0 || !inner || !inner->hasExcept() ||
+                        !inner->hasFinally() || inner->end() != pos || inner->finally() <= pos ||
+                        source.atEof())
+                        return false;
+                    auto probe = source;
+                    int at = pos, next, arg;
+                    bc_next(probe, mod, next, arg, at);
+                    if (next == Pyc::POP_BLOCK)
+                        return false;
+
+                    // The inner try/except has completed, but normal code
+                    // continues inside the outer try protected by finally.
+                    if (has_handler_snapshot) {
+                        stack = stack_hist.top();
+                        stack_hist.pop();
+                    }
+                    blocks.pop();
+                    blocks.push(new ASTContainerBlock(inner->finally()));
+                    curblock = new ASTBlock(ASTBlock::BLK_TRY, inner->finally(), true);
+                    curblock->append(inner.cast<ASTNode>());
+                    blocks.push(curblock);
+                    stack_hist.push(stack);
+                    return true;
+                };
                 bool isFinally = false;
                 if (curblock->blktype() == ASTBlock::BLK_FINALLY) {
                     PycRef<ASTBlock> final = curblock;
@@ -1506,6 +1532,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                            curblock->blktype() == ASTBlock::BLK_CONTAINER) {
                     // Terminal handlers were already attached at return/raise.
                     const auto container = curblock.cast<ASTContainerBlock>();
+                    if (continue_protected_body(container))
+                        break;
                     if (container->hasExcept() && (container->end() != pos || container->hasFinally())) {
                         // The handler's saved stack was consumed at its terminal exit.
                         // The else region needs its own history entry for normal cleanup.
@@ -1554,6 +1582,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
 
                         curblock = nxscriptpp_checked_block_top(blocks);
+
+                        if (container && prev->end() <= pos && !stack_hist.empty() &&
+                            continue_protected_body(container, true))
+                            break;
 
                         /* Turn it into an else statement. */
                         if (before_else || curblock->end() != pos || curblock.cast<ASTContainerBlock>()->hasFinally()) {
