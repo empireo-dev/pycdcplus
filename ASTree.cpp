@@ -1085,7 +1085,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         auto tail = source;
                         int at = pos, op, arg;
                         bc_next(tail, mod, op, arg, at);
-                        if (at != chain.cleanup || (op != Pyc::JUMP_FORWARD_A && op != Pyc::RETURN_VALUE))
+                        const bool absolute_join = op == Pyc::JUMP_ABSOLUTE_A;
+                        const int successful_target = arg;
+                        if (at != chain.cleanup || (op != Pyc::JUMP_FORWARD_A && op != Pyc::RETURN_VALUE && !absolute_join))
                             throw std::runtime_error("unexpected comparison-chain continuation");
                         if (op == Pyc::JUMP_FORWARD_A && arg != 2)
                             throw std::runtime_error("unexpected comparison-chain join");
@@ -1096,12 +1098,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         bc_next(tail, mod, op, arg, at);
                         if (op != Pyc::POP_TOP)
                             throw std::runtime_error("missing comparison-chain cleanup pop");
-                        if (returned) {
+                        if (returned || absolute_join) {
                             auto lookahead = tail;
                             int next = at;
                             bc_next(lookahead, mod, op, arg, next);
-                            if (op != Pyc::RETURN_VALUE)
+                            if (returned && op != Pyc::RETURN_VALUE)
                                 throw std::runtime_error("missing comparison-chain return");
+                            if (absolute_join && (op != Pyc::JUMP_FORWARD_A ||
+                                next != curblock->end() || next >= successful_target ||
+                                int64_t(next) + arg != successful_target))
+                                throw std::runtime_error("invalid threaded comparison-chain join");
                         }
                         chain.comparison->append_comparison(operand, right);
                         stack.push(chain.comparison.cast<ASTNode>());
