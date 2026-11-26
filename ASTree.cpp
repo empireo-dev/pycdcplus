@@ -265,6 +265,71 @@ static std::vector<TestOperation> compose_test(const std::vector<TestedTerm>& te
     return {};
 }
 
+static bool scan_value_opcode(int opcode, int arg, int& depth)
+{
+    switch (opcode) {
+    case Pyc::LOAD_NAME_A:
+    case Pyc::LOAD_GLOBAL_A:
+    case Pyc::LOAD_FAST_A:
+    case Pyc::LOAD_DEREF_A:
+    case Pyc::LOAD_CONST_A:
+        ++depth;
+        return true;
+    case Pyc::LOAD_ATTR_A:
+    case Pyc::UNARY_NOT:
+    case Pyc::UNARY_NEGATIVE:
+    case Pyc::UNARY_POSITIVE:
+    case Pyc::UNARY_INVERT:
+        return depth >= 1;
+    case Pyc::COMPARE_OP_A:
+    case Pyc::BINARY_SUBSCR:
+    case Pyc::BINARY_ADD:
+    case Pyc::BINARY_SUBTRACT:
+    case Pyc::BINARY_MULTIPLY:
+    case Pyc::BINARY_DIVIDE:
+    case Pyc::BINARY_TRUE_DIVIDE:
+    case Pyc::BINARY_FLOOR_DIVIDE:
+    case Pyc::BINARY_MODULO:
+    case Pyc::BINARY_POWER:
+    case Pyc::BINARY_AND:
+    case Pyc::BINARY_OR:
+    case Pyc::BINARY_XOR:
+    case Pyc::BINARY_LSHIFT:
+    case Pyc::BINARY_RSHIFT:
+        if (depth < 2)
+            return false;
+        --depth;
+        return true;
+    case Pyc::CALL_FUNCTION_A: {
+        const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8);
+        if (consumed > depth)
+            return false;
+        depth -= consumed - 1;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+static bool has_value_alternate(PycBuffer source, PycModule* mod, int pos, int alternate, int limit)
+{
+    int depth = 0;
+    for (int scanned = 0; scanned < 32 && pos < alternate && !source.atEof(); ++scanned) {
+        int opcode, arg;
+        bc_next(source, mod, opcode, arg, pos);
+        if (scan_value_opcode(opcode, arg, depth))
+            continue;
+        if (pos != alternate || depth != 1)
+            return false;
+        if (opcode == Pyc::JUMP_FORWARD_A)
+            return arg > 0 && int64_t(pos) + arg <= limit;
+        return (opcode == Pyc::JUMP_IF_FALSE_OR_POP_A || opcode == Pyc::JUMP_IF_TRUE_OR_POP_A) &&
+            arg > pos && arg <= limit;
+    }
+    return false;
+}
+
 static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTerm& term)
 {
     term.start = pos;
@@ -273,34 +338,6 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
         int opcode, arg;
         bc_next(source, mod, opcode, arg, pos);
         switch (opcode) {
-        case Pyc::LOAD_NAME_A:
-        case Pyc::LOAD_GLOBAL_A:
-        case Pyc::LOAD_FAST_A:
-        case Pyc::LOAD_DEREF_A:
-        case Pyc::LOAD_CONST_A:
-            ++operands;
-            break;
-        case Pyc::LOAD_ATTR_A:
-        case Pyc::UNARY_NOT:
-        case Pyc::UNARY_NEGATIVE:
-            if (!operands)
-                return false;
-            break;
-        case Pyc::COMPARE_OP_A:
-        case Pyc::BINARY_SUBSCR:
-        case Pyc::BINARY_ADD:
-        case Pyc::BINARY_SUBTRACT:
-            if (operands < 2)
-                return false;
-            --operands;
-            break;
-        case Pyc::CALL_FUNCTION_A: {
-            const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8);
-            if (consumed > operands)
-                return false;
-            operands -= consumed - 1;
-            break;
-        }
         case Pyc::POP_JUMP_IF_FALSE_A:
         case Pyc::POP_JUMP_IF_TRUE_A:
             term.end = pos;
@@ -308,7 +345,8 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
             term.taken_when_true = opcode == Pyc::POP_JUMP_IF_TRUE_A;
             return operands == 1 && term.taken != term.end;
         default:
-            return false;
+            if (!scan_value_opcode(opcode, arg, operands))
+                return false;
         }
     }
     return false;
@@ -1907,54 +1945,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 bool starts_elif = mod->verCompare(2, 7) != 0 ||
                     curblock->inited() == ASTCondBlock::PRE_POPPED;
-                // An argument expression inside else has a live operand below
-                // its test and a value-producing edge across its alternate.
+                // An else suite may start with a conditional value. A
+                // statement branch leaves no operand at its closing jump.
                 if (mod->verCompare(2, 7) == 0 && starts_elif &&
                     curblock->blktype() == ASTBlock::BLK_ELSE && curblock->size() == 0 &&
-                    popped == ASTCondBlock::PRE_POPPED && !stack_hist.empty() &&
-                    stack.get_size() > stack_hist.top().get_size() &&
-                    operand > pos && operand < code->code()->length()) {
-                    auto probe = source;
-                    int at = pos, next, arg;
-                    int depth = 0;
-                    for (int scanned = 0; at < operand && scanned < 16; ++scanned) {
-                        bc_next(probe, mod, next, arg, at);
-                        switch (next) {
-                        case Pyc::LOAD_CONST_A:
-                        case Pyc::LOAD_FAST_A:
-                        case Pyc::LOAD_DEREF_A:
-                        case Pyc::LOAD_GLOBAL_A:
-                        case Pyc::LOAD_NAME_A:
-                            ++depth;
-                            continue;
-                        case Pyc::LOAD_ATTR_A:
-                            if (depth != 0)
-                                continue;
-                            break;
-                        case Pyc::CALL_FUNCTION_A:
-                            {
-                                const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8);
-                                if (consumed <= depth) {
-                                    depth -= consumed - 1;
-                                    continue;
-                                }
-                            }
-                            break;
-                        case Pyc::JUMP_IF_FALSE_OR_POP_A:
-                        case Pyc::JUMP_IF_TRUE_OR_POP_A:
-                            if (at == operand && depth == 1 && arg > at)
-                                starts_elif = false;
-                            break;
-                        case Pyc::JUMP_FORWARD_A:
-                            if (at == operand && depth == 1 && arg > 0)
-                                starts_elif = false;
-                            break;
-                        default:
-                            break;
-                        }
-                        break;
-                    }
-                }
+                    popped == ASTCondBlock::PRE_POPPED && operand > pos &&
+                    operand < curblock->end() &&
+                    has_value_alternate(source, mod, pos, operand, curblock->end()))
+                    starts_elif = false;
+
                 /* Store the current stack for the else statement(s) */
                 stack_hist.push(stack);
 
