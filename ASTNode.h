@@ -467,18 +467,17 @@ class ASTPrint : public ASTNode {
 public:
     typedef std::list<PycRef<ASTNode>> values_t;
 
-    ASTPrint(PycRef<ASTNode> value, PycRef<ASTNode> stream = {})
-        : ASTNode(NODE_PRINT), m_stream(std::move(stream)), m_eol()
+    ASTPrint(PycRef<ASTNode> value, PycRef<ASTNode> stream = {}, bool redirected = false, bool eol = false)
+        : ASTNode(NODE_PRINT), m_stream(std::move(stream)), m_eol(eol), _redirected(redirected)
     {
-        if (value != nullptr)
+        if (!eol)
             m_values.emplace_back(std::move(value));
-        else
-            m_eol = true;
     }
 
     values_t values() const { return m_values; }
     PycRef<ASTNode> stream() const { return m_stream; }
     bool eol() const { return m_eol; }
+    bool get_redirected() const { return _redirected; }
 
     void add(PycRef<ASTNode> value) { m_values.emplace_back(std::move(value)); }
     void setEol(bool eol) { m_eol = eol; }
@@ -487,6 +486,7 @@ private:
     values_t m_values;
     PycRef<ASTNode> m_stream;
     bool m_eol;
+    bool _redirected;
 };
 
 

@@ -2378,7 +2378,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTPrint> printNode;
                 if (curblock->size() > 0 && curblock->nodes().back().type() == ASTNode::NODE_PRINT)
                     printNode = curblock->nodes().back().try_cast<ASTPrint>();
-                if (printNode && printNode->stream() == nullptr && !printNode->eol())
+                if (printNode && !printNode->get_redirected() && !printNode->eol())
                     printNode->add(stack.top());
                 else
                     curblock->append(new ASTPrint(stack.top()));
@@ -2393,10 +2393,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTPrint> printNode;
                 if (curblock->size() > 0 && curblock->nodes().back().type() == ASTNode::NODE_PRINT)
                     printNode = curblock->nodes().back().try_cast<ASTPrint>();
-                if (printNode && printNode->stream() == stream && !printNode->eol())
+                if (printNode && printNode->get_redirected() && printNode->stream() == stream && !printNode->eol())
                     printNode->add(stack.top());
                 else
-                    curblock->append(new ASTPrint(stack.top(), stream));
+                    curblock->append(new ASTPrint(stack.top(), stream, true));
                 stack.pop();
                 if (stream)
                     stream->setProcessed();
@@ -2407,10 +2407,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTPrint> printNode;
                 if (curblock->size() > 0 && curblock->nodes().back().type() == ASTNode::NODE_PRINT)
                     printNode = curblock->nodes().back().try_cast<ASTPrint>();
-                if (printNode && printNode->stream() == nullptr && !printNode->eol())
+                if (printNode && !printNode->get_redirected() && !printNode->eol())
                     printNode->setEol(true);
                 else
-                    curblock->append(new ASTPrint(nullptr));
+                    curblock->append(new ASTPrint(nullptr, nullptr, false, true));
                 stack.pop();
             }
             break;
@@ -2422,10 +2422,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTPrint> printNode;
                 if (curblock->size() > 0 && curblock->nodes().back().type() == ASTNode::NODE_PRINT)
                     printNode = curblock->nodes().back().try_cast<ASTPrint>();
-                if (printNode && printNode->stream() == stream && !printNode->eol())
+                if (printNode && printNode->get_redirected() && printNode->stream() == stream && !printNode->eol())
                     printNode->setEol(true);
                 else
-                    curblock->append(new ASTPrint(nullptr, stream));
+                    curblock->append(new ASTPrint(nullptr, stream, true, true));
                 stack.pop();
                 if (stream)
                     stream->setProcessed();
@@ -3781,7 +3781,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
         {
             pyc_output << "print ";
             bool first = true;
-            if (node.cast<ASTPrint>()->stream() != nullptr) {
+            if (node.cast<ASTPrint>()->get_redirected()) {
                 pyc_output << ">>";
                 print_src(node.cast<ASTPrint>()->stream(), mod, pyc_output);
                 first = false;
