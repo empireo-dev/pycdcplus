@@ -4930,7 +4930,7 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
             if (ret->value() == NULL || ret->value().type() == ASTNode::NODE_LOCALS ||
                     (retObj && retObj->object().type() == PycObject::TYPE_NONE)) {
                 const bool lambda_none = mod->majorVer() == 2 && mod->minorVer() == 7 &&
-                    code->name()->isEqual("<lambda>") && clean->nodes().size() == 1 &&
+                    code->name()->isEqual("<lambda>") && !(code->flags() & PycCode::CO_GENERATOR) &&
                     ret->rettype() == ASTReturn::RETURN &&
                     (ret->value() == NULL || (retObj && retObj->object().type() == PycObject::TYPE_NONE));
                 if (!lambda_none)
