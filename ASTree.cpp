@@ -1656,6 +1656,29 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     offs *= sizeof(uint16_t); // // BPO-27129 
 
                 if (offs < pos) {
+                    if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
+                        (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF) &&
+                        curblock->end() == offs && !stack_hist.empty()) {
+                        auto probe = source;
+                        int after = pos, next, arg;
+                        bc_next(probe, mod, next, arg, after);
+                        while (next == Pyc::JUMP_ABSOLUTE_A && arg == offs && !probe.atEof())
+                            bc_next(probe, mod, next, arg, after);
+                        if (next == Pyc::POP_BLOCK) {
+                            const auto branch = curblock;
+                            nxscriptpp_checked_block_pop(blocks);
+                            const auto loop = nxscriptpp_checked_block_top(blocks);
+                            if (loop->blktype() == ASTBlock::BLK_FOR &&
+                                !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs) {
+                                stack = stack_hist.top();
+                                stack_hist.pop();
+                                loop->append(branch.cast<ASTNode>());
+                                curblock = loop;
+                                break;
+                            }
+                            blocks.push(branch);
+                        }
+                    }
                     if (curblock->blktype() == ASTBlock::BLK_FOR) {
                         bool is_jump_to_start = offs == curblock.cast<ASTIterBlock>()->start();
                         bool should_pop_for_block = curblock.cast<ASTIterBlock>()->isComprehension();
@@ -2170,6 +2193,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     stack_hist.push(stack);
 
                     PycRef<ASTBlock> blkelse = new ASTBlock(ASTBlock::BLK_ELSE, tmp->end());
+                    if (mod->verCompare(2, 7) == 0)
+                        blkelse->init();
                     blocks.push(blkelse);
                     curblock = nxscriptpp_checked_block_top(blocks);
                 }
