@@ -1758,8 +1758,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 if (popped)
                     ifblk->init(popped);
-                if (mod->verCompare(2, 7) == 0 && offs < pos)
-                    ifblk->set_backward_test();
+                if (mod->verCompare(2, 7) == 0) {
+                    ifblk->set_body_start(pos);
+                    if (offs < pos)
+                        ifblk->set_backward_test();
+                }
 
                 blocks.push(ifblk.cast<ASTBlock>());
                 curblock = nxscriptpp_checked_block_top(blocks);
@@ -2616,11 +2619,26 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         constructor = call->func();
                     if (constructor.type() == ASTNode::NODE_NAME && constructor.cast<ASTName>()->name()->isEqual("AssertionError")) {
                         const auto branch = curblock.cast<ASTCondBlock>();
-                        const auto condition = branch->negative() ? branch->cond() : negate_test(branch->cond());
+                        auto condition = branch->negative() ? branch->cond() : negate_test(branch->cond());
                         stack = stack_hist.top();
                         stack_hist.pop();
                         nxscriptpp_checked_block_pop(blocks);
                         curblock = nxscriptpp_checked_block_top(blocks);
+
+                        // An outer test may jump directly to the assertion's
+                        // failure body instead of proceeding to the next test.
+                        if (curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 &&
+                            curblock->inited() == ASTCondBlock::PRE_POPPED &&
+                            curblock->end() == branch->get_body_start() && !stack_hist.empty()) {
+                            const auto outer = curblock.cast<ASTCondBlock>();
+                            const auto left = outer->negative() ? negate_test(outer->cond()) : outer->cond();
+                            condition = new ASTBinary(left, condition, ASTBinary::BIN_LOG_AND);
+                            stack = stack_hist.top();
+                            stack_hist.pop();
+                            nxscriptpp_checked_block_pop(blocks);
+                            curblock = nxscriptpp_checked_block_top(blocks);
+                        }
+
                         curblock->append(new ASTAssert(condition, call != nullptr, call ? call->pparams().front() : nullptr));
                         break;
                     }

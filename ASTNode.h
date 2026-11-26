@@ -621,6 +621,8 @@ public:
     int get_loop_start() const { return _loop_start; }
     void set_backward_test() { _backward_test = true; }
     bool has_backward_test() const { return _backward_test; }
+    void set_body_start(int offset) { _body_start = offset; }
+    int get_body_start() const { return _body_start; }
 
 private:
     PycRef<ASTNode> m_cond;
@@ -629,6 +631,7 @@ private:
     int _join = 0;
     int _loop_start = -1;
     bool _backward_test = false;
+    int _body_start = -1;
     int _handler_entry = -1;
     bool _expect_binding = false;
     PycRef<ASTNode> _binding;
