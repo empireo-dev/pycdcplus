@@ -666,8 +666,11 @@ public:
     int except() const { return m_except; }
 
     void setExcept(int except) { m_except = except; }
+    void set_loop_exit(int offset) { _loop_exit = offset; }
+    int get_loop_exit() const { return _loop_exit; }
 
 private:
+    int _loop_exit = -1;
     int m_finally;
     int m_except;
 };

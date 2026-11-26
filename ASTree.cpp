@@ -374,7 +374,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack_hist.pop();
             }
 
-            if (prev->size() != 0) {
+            const auto loop_handler = curblock.try_cast<ASTContainerBlock>();
+            if (prev->size() != 0 || (loop_handler && loop_handler->get_loop_exit() >= 0)) {
                 curblock->append(prev.cast<ASTNode>());
             }
 
@@ -1246,7 +1247,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
 
                     if (!isUninitAsyncFor) {
-                        if (curblock->size() != 0) {
+                        const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
+                        if (container && container->get_loop_exit() >= 0)
+                            container->setEnd(pos);
+                        if (curblock->size() != 0 || (container && container->get_loop_exit() >= 0)) {
                             nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
                         }
 
@@ -1549,10 +1553,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     int except_end = offs;
                     if (curblock->blktype() == ASTBlock::BLK_EXCEPT
                             && curblock.cast<ASTCondBlock>()->cond() == NULL) {
-                        except_end = curblock->end();
+                        const int placeholder_end = curblock->end();
                         nxscriptpp_checked_block_pop(blocks);
                         curblock = nxscriptpp_checked_block_top(blocks);
 
+                        const auto container = curblock.try_cast<ASTContainerBlock>();
+                        if (!container || container->get_loop_exit() < 0)
+                            except_end = placeholder_end;
                         stack_hist.pop();
                     }
 
@@ -1752,6 +1759,37 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     offs *= sizeof(uint16_t); // // BPO-27129 
 
                 if (offs < pos) {
+                    if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
+                        curblock->blktype() == ASTBlock::BLK_CONTAINER) {
+                        const auto container = curblock.cast<ASTContainerBlock>();
+                        if (!container->hasFinally() && container->except() == pos) {
+                            nxscriptpp_checked_block_pop(blocks);
+                            const auto loop = nxscriptpp_checked_block_top(blocks);
+                            blocks.push(container.cast<ASTBlock>());
+                            const bool for_head = loop->blktype() == ASTBlock::BLK_FOR &&
+                                !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs;
+                            const bool while_head = loop->blktype() == ASTBlock::BLK_WHILE &&
+                                loop.cast<ASTCondBlock>()->get_loop_start() == offs;
+                            if (for_head || while_head) {
+                                container->set_loop_exit(offs);
+                                stack_hist.push(stack);
+                                const auto handler = PycRef<ASTBlock>(new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, nullptr));
+                                handler->init();
+                                blocks.push(handler);
+                                curblock = handler;
+                                break;
+                            }
+                        }
+                    }
+                    if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
+                        curblock->blktype() == ASTBlock::BLK_EXCEPT && curblock->end() == pos) {
+                        const auto handler = curblock;
+                        nxscriptpp_checked_block_pop(blocks);
+                        const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
+                        blocks.push(handler);
+                        if (container && container->get_loop_exit() == offs)
+                            break;
+                    }
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
                         (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF) &&
                         curblock->end() == offs && !stack_hist.empty()) {
