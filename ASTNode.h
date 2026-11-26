@@ -18,7 +18,7 @@ public:
         NODE_COMPREHENSION, NODE_LOADBUILDCLASS, NODE_AWAITABLE,
         NODE_FORMATTEDVALUE, NODE_JOINEDSTR, NODE_CONST_MAP,
         NODE_ANNOTATED_VAR, NODE_CHAINSTORE, NODE_TERNARY, NODE_ASSERT, NODE_YIELD_EXPR,
-        NODE_KW_NAMES_MAP,
+        NODE_KW_NAMES_MAP, NODE_GLOBAL,
 
         // Empty node types
         NODE_LOCALS,
@@ -72,6 +72,9 @@ public:
     void removeFirst();
     void removeLast();
     void append(PycRef<ASTNode> node) { m_nodes.emplace_back(std::move(node)); }
+    void insert(list_t::const_iterator where, PycRef<ASTNode> node) {
+        m_nodes.insert(where, std::move(node));
+    }
 
 protected:
     ASTNodeList(list_t nodes, ASTNode::Type type)
@@ -81,6 +84,15 @@ private:
     list_t m_nodes;
 };
 
+
+class ASTGlobal : public ASTNode {
+public:
+    explicit ASTGlobal(PycCode::globals_t names) : ASTNode(NODE_GLOBAL), _names(std::move(names)) { }
+    const PycCode::globals_t& get_names() const { return _names; }
+
+private:
+    PycCode::globals_t _names;
+};
 
 class ASTChainStore : public ASTNodeList {
 public:

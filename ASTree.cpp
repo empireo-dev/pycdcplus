@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_set>
 #include "ASTree.h"
 #include "FastStack.h"
@@ -2573,6 +2574,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
                 operand >>= 1;
             }
+            if (mod->verCompare(2, 7) == 0 && !(code->flags() & PycCode::CO_OPTIMIZED) &&
+                !code->name()->isEqual("<lambda>"))
+                code->markGlobal(code->getName(operand));
             stack.push(new ASTName(code->getName(operand)));
             break;
         case Pyc::LOAD_LOCALS:
@@ -4253,6 +4257,20 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
     case ASTNode::NODE_NAME:
         pyc_output << node.cast<ASTName>()->name()->value();
         break;
+    case ASTNode::NODE_GLOBAL:
+        {
+            pyc_output << "global ";
+            std::unordered_set<std::string_view> names;
+            for (const auto& name : node.cast<ASTGlobal>()->get_names()) {
+                if (names.find(name->strValue()) != names.end())
+                    continue;
+                if (!names.empty())
+                    pyc_output << ", ";
+                names.insert(name->strValue());
+                pyc_output << name->value();
+            }
+        }
+        break;
     case ASTNode::NODE_NODELIST:
         {
             cur_indent++;
@@ -4935,20 +4953,21 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         if (code->consts()->size())
             print_docstring(code->getConst(0), cur_indent + 1, mod, pyc_output);
 
-        PycCode::globals_t globs = code->getGlobals();
-        if (globs.size()) {
-            start_line(cur_indent + 1, pyc_output);
-            pyc_output << "global ";
-            bool first = true;
-            for (const auto& glob : globs) {
-                if (!first)
-                    pyc_output << ", ";
-                pyc_output << glob->value();
-                first = false;
-            }
-            pyc_output << "\n";
-        }
+        if (!code->getGlobals().empty())
+            clean->insert(clean->nodes().begin(), new ASTGlobal(code->getGlobals()));
         printDocstringAndGlobals = false;
+    } else if (mod->verCompare(2, 7) == 0 && !inLambda && !code->getGlobals().empty()) {
+        // The docstring was emitted above. Keep future imports first.
+        auto first = clean->nodes().begin();
+        for (; first != clean->nodes().end(); ++first) {
+            const auto store = first->try_cast<ASTStore>();
+            const auto import = (store ? store->src() : *first).try_cast<ASTImport>();
+            if (!import || import->level() > 0 ||
+                import->name().type() != ASTNode::NODE_NAME ||
+                !import->name().cast<ASTName>()->name()->isEqual("__future__"))
+                break;
+        }
+        clean->insert(first, new ASTGlobal(code->getGlobals()));
     }
 
     if (mod->verCompare(2, 7) == 0 && inLambda && code->name()->isEqual("<lambda>") &&
