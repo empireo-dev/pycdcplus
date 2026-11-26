@@ -175,6 +175,10 @@ public:
         : ASTBinary(std::move(left), std::move(right), op, NODE_COMPARE) { }
 
     const char* op_str() const override;
+    const std::vector<std::pair<int, PycRef<ASTNode>>>& get_tail() const { return _tail; }
+    void append_comparison(int op, PycRef<ASTNode> operand) { _tail.emplace_back(op, std::move(operand)); }
+private:
+    std::vector<std::pair<int, PycRef<ASTNode>>> _tail;
 };
 
 

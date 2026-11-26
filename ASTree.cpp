@@ -168,6 +168,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         ASTBinary::BinOp operation;
     };
     std::vector<ValueCondition> value_conditions;
+    struct ComparisonChain {
+        int cleanup;
+        int base;
+        PycRef<ASTCompare> comparison;
+        PycRef<ASTNode> last;
+    };
+    std::vector<ComparisonChain> comparison_chains;
     struct ComprehensionAlternative {
         PycRef<ASTIterBlock> loop;
         int body;
@@ -863,6 +870,38 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 PycRef<ASTNode> left = stack.top();
                 stack.pop();
+                if (!comparison_chains.empty()) {
+                    const auto& chain = comparison_chains.back();
+                    if (curpos < chain.cleanup && stack.get_size() == chain.base && left.isIdent(chain.last)) {
+                        auto tail = source;
+                        int at = pos, op, arg;
+                        bc_next(tail, mod, op, arg, at);
+                        if (at != chain.cleanup || (op != Pyc::JUMP_FORWARD_A && op != Pyc::RETURN_VALUE))
+                            throw std::runtime_error("unexpected comparison-chain continuation");
+                        if (op == Pyc::JUMP_FORWARD_A && arg != 2)
+                            throw std::runtime_error("unexpected comparison-chain join");
+                        const bool returned = op == Pyc::RETURN_VALUE;
+                        bc_next(tail, mod, op, arg, at);
+                        if (op != Pyc::ROT_TWO)
+                            throw std::runtime_error("missing comparison-chain rotation");
+                        bc_next(tail, mod, op, arg, at);
+                        if (op != Pyc::POP_TOP)
+                            throw std::runtime_error("missing comparison-chain cleanup pop");
+                        if (returned) {
+                            auto lookahead = tail;
+                            int next = at;
+                            bc_next(lookahead, mod, op, arg, next);
+                            if (op != Pyc::RETURN_VALUE)
+                                throw std::runtime_error("missing comparison-chain return");
+                        }
+                        chain.comparison->append_comparison(operand, right);
+                        stack.push(chain.comparison.cast<ASTNode>());
+                        comparison_chains.pop_back();
+                        source = tail;
+                        pos = at;
+                        break;
+                    }
+                }
                 auto arg = operand;
                 if (mod->verCompare(3, 12) == 0)
                     arg >>= 4; // changed under GH-100923
@@ -975,6 +1014,45 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::DUP_TOP:
             {
+                // A chain retains the RHS once, rather than duplicating a store target.
+                if (mod->verCompare(2, 7) == 0 && stack.get_size() >= 2 && !source.atEof()) {
+                    auto lookahead = source;
+                    int at = pos, rotate, compare, cmp, branch, cleanup, unused;
+                    bc_next(lookahead, mod, rotate, unused, at);
+                    if (rotate == Pyc::ROT_THREE && !lookahead.atEof()) {
+                        bc_next(lookahead, mod, compare, cmp, at);
+                        if (compare == Pyc::COMPARE_OP_A && cmp < ASTCompare::CMP_EXCEPTION && !lookahead.atEof()) {
+                            bc_next(lookahead, mod, branch, cleanup, at);
+                            if (branch == Pyc::JUMP_IF_FALSE_OR_POP_A && cleanup > at &&
+                                cleanup <= code->code()->length() - 2) {
+                                PycBuffer cleanup_code(code->code()->value() + cleanup, code->code()->length() - cleanup);
+                                int cleanup_pos = cleanup, pop;
+                                bc_next(cleanup_code, mod, rotate, unused, cleanup_pos);
+                                if (rotate != Pyc::ROT_TWO || cleanup_code.atEof())
+                                    throw std::runtime_error("unsupported duplicated comparison operand");
+                                bc_next(cleanup_code, mod, pop, unused, cleanup_pos);
+                                if (pop != Pyc::POP_TOP)
+                                    throw std::runtime_error("unsupported comparison cleanup");
+                                const auto right = StackPopTop(stack);
+                                const auto left = StackPopTop(stack);
+                                const auto base = stack.get_size();
+                                if (!comparison_chains.empty() && comparison_chains.back().cleanup == cleanup) {
+                                    auto& chain = comparison_chains.back();
+                                    if (chain.base != base || !left.isIdent(chain.last))
+                                        throw std::runtime_error("inconsistent comparison chain operands");
+                                    chain.comparison->append_comparison(cmp, right);
+                                    chain.last = right;
+                                } else {
+                                    comparison_chains.push_back({cleanup, base, new ASTCompare(left, right, cmp), right});
+                                }
+                                stack.push(right);
+                                source = lookahead;
+                                pos = at;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (stack.top().type() == PycObject::TYPE_NULL) {
                     stack.push(stack.top());
                 } else if (stack.top().type() == ASTNode::NODE_CHAINSTORE) {
@@ -3071,6 +3149,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
     if (!value_conditions.empty())
         throw std::runtime_error("unclosed value condition");
+    if (!comparison_chains.empty())
+        throw std::runtime_error("unclosed comparison chain");
 
     if (stack_hist.size()) {
         while (stack_hist.size()) {
@@ -3296,6 +3376,13 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             print_ordered(node, bin->left(), mod, pyc_output);
             pyc_output << bin->op_str();
             print_ordered(node, bin->right(), mod, pyc_output);
+            if (node.type() == ASTNode::NODE_COMPARE) {
+                for (const auto& [op, right] : node.cast<ASTCompare>()->get_tail()) {
+                    const ASTCompare suffix(nullptr, nullptr, op);
+                    pyc_output << suffix.op_str();
+                    print_ordered(node, right, mod, pyc_output);
+                }
+            }
         }
         break;
     case ASTNode::NODE_UNARY:
