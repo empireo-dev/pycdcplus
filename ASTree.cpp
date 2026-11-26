@@ -3086,6 +3086,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     generator = new ASTComprehension(value, true);
                     stack.push(generator.cast<ASTNode>());
                     stack.push(nullptr); // yield's resumed value is discarded by POP_TOP.
+                } else if (mod->verCompare(2, 7) == 0) {
+                    auto probe = source;
+                    int after = pos, next, arg;
+                    bc_next(probe, mod, next, arg, after);
+                    if (next == Pyc::POP_TOP) {
+                        curblock->append(new ASTReturn(value, ASTReturn::YIELD));
+                        source = probe;
+                        pos = after;
+                    } else {
+                        stack.push(new ASTYieldExpr(value));
+                    }
                 } else {
                     curblock->append(new ASTReturn(value, ASTReturn::YIELD));
                 }
@@ -3821,10 +3832,21 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             }
         }
         break;
+    case ASTNode::NODE_YIELD_EXPR:
+        pyc_output << "(yield ";
+        print_src(node.cast<ASTYieldExpr>()->value(), mod, pyc_output);
+        pyc_output << ')';
+        break;
     case ASTNode::NODE_RETURN:
         {
             PycRef<ASTReturn> ret = node.cast<ASTReturn>();
             PycRef<ASTNode> value = ret->value();
+            if (inLambda && inPython2Generator && ret->rettype() == ASTReturn::YIELD) {
+                pyc_output << "(yield ";
+                print_src(value, mod, pyc_output);
+                pyc_output << ')';
+                break;
+            }
             if (!inLambda) {
                 switch (ret->rettype()) {
                 case ASTReturn::RETURN:
