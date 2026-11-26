@@ -260,6 +260,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         PycRef<ASTIterBlock> loop;
         int body;
         PycRef<ASTNode> left;
+        PycRef<ASTNode> right;
+        bool has_right = false;
     };
     std::vector<ComprehensionAlternative> comprehension_alternatives;
     std::vector<PycExceptionTableEntry> exception_entries;
@@ -1836,7 +1838,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         if (neg && offs > pos && offs < code->code()->length()) {
                             if (pending) {
                                 auto& alternative = comprehension_alternatives.back();
-                                if (alternative.body != offs)
+                                if (alternative.body != offs || alternative.has_right)
                                     throw std::runtime_error("unsupported comprehension filter branches");
                                 alternative.left = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
                             } else {
@@ -1846,9 +1848,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             break;
                         }
                         if (pending) {
-                            const auto& alternative = comprehension_alternatives.back();
-                            if (neg || offs != loop->start() || pos != alternative.body)
+                            auto& alternative = comprehension_alternatives.back();
+                            if (neg || offs != loop->start() || pos > alternative.body)
                                 throw std::runtime_error("unsupported comprehension filter join");
+                            if (alternative.has_right)
+                                cond = new ASTBinary(alternative.right, cond, ASTBinary::BIN_LOG_AND);
+                            if (pos < alternative.body) {
+                                alternative.right = cond;
+                                alternative.has_right = true;
+                                stack_hist.pop();
+                                break;
+                            }
                             cond = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
                             comprehension_alternatives.pop_back();
                         }
