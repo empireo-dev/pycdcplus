@@ -1832,6 +1832,30 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             && mod->verCompare(2, 7) >= 0) {
                     /* Comprehension condition */
                     const auto loop = curblock.cast<ASTIterBlock>();
+                    bool value_branch = false;
+                    if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED && offs > pos && offs < code->code()->length()) {
+                        // The true operand finishes with a forward jump over the false operand.
+                        auto lookahead = source;
+                        int at = pos;
+                        while (at < offs) {
+                            int op, arg;
+                            bc_next(lookahead, mod, op, arg, at);
+                            if (at != offs)
+                                continue;
+                            const bool alternate = !neg && op == Pyc::JUMP_FORWARD_A && arg > 0 &&
+                                static_cast<int64_t>(at) + arg < code->code()->length();
+                            const bool short_circuit = op == (neg ? Pyc::JUMP_IF_FALSE_OR_POP_A : Pyc::JUMP_IF_TRUE_OR_POP_A) &&
+                                arg > offs && arg < code->code()->length();
+                            value_branch = alternate || short_circuit;
+                        }
+                    }
+                    if (value_branch) {
+                        ifblk = new ASTCondBlock(ASTBlock::BLK_IF, offs, cond, neg);
+                        ifblk->init(popped);
+                        blocks.push(ifblk.cast<ASTBlock>());
+                        curblock = ifblk.cast<ASTBlock>();
+                        break;
+                    }
                     if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED) {
                         const bool pending = !comprehension_alternatives.empty() &&
                             comprehension_alternatives.back().loop.isIdent(loop);
@@ -1862,26 +1886,6 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             cond = new ASTBinary(alternative.left, cond, ASTBinary::BIN_LOG_OR);
                             comprehension_alternatives.pop_back();
                         }
-                    }
-                    bool value_branch = false;
-                    if (mod->verCompare(2, 7) == 0 && !neg && offs > pos && offs < code->code()->length()) {
-                        // The true operand finishes with a forward jump over the false operand.
-                        auto lookahead = source;
-                        int at = pos;
-                        while (at < offs) {
-                            int op, arg;
-                            bc_next(lookahead, mod, op, arg, at);
-                            if (at == offs && op == Pyc::JUMP_FORWARD_A && arg > 0 &&
-                                static_cast<int64_t>(at) + arg < code->code()->length())
-                                value_branch = true;
-                        }
-                    }
-                    if (value_branch) {
-                        ifblk = new ASTCondBlock(ASTBlock::BLK_IF, offs, cond, neg);
-                        ifblk->init(popped);
-                        blocks.push(ifblk.cast<ASTBlock>());
-                        curblock = ifblk.cast<ASTBlock>();
-                        break;
                     }
                     if (hidden_comprehension || (mod->verCompare(2, 7) == 0 && offs == loop->start())) {
                         if (offs != loop->start())
