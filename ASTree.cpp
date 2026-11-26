@@ -146,6 +146,60 @@ static PycRef<ASTNode> negate_test(PycRef<ASTNode> value, unsigned depth = 0)
     return new ASTUnary(value, ASTUnary::UN_NOT);
 }
 
+static PycRef<ASTNode> read_parameter_target(const PycRef<PycCode>& code, PycModule* mod,
+                                                PycBuffer& source, int& pos, unsigned depth)
+{
+    if (depth >= 64)
+        throw std::runtime_error("tuple parameter nesting limit");
+    int opcode, operand;
+    bc_next(source, mod, opcode, operand, pos);
+    if (opcode == Pyc::STORE_FAST_A)
+        return new ASTName(code->getLocal(operand));
+    if (opcode == Pyc::STORE_DEREF_A)
+        return new ASTName(code->getCellVar(mod, operand));
+    if (opcode != Pyc::UNPACK_SEQUENCE_A || operand <= 0 || operand > code->code()->length() - pos)
+        throw std::runtime_error("invalid tuple parameter prologue");
+
+    ASTTuple::value_t targets;
+    targets.reserve(operand);
+    for (int i = 0; i < operand; ++i)
+        targets.push_back(read_parameter_target(code, mod, source, pos, depth + 1));
+    return new ASTTuple(std::move(targets));
+}
+
+static std::vector<PycRef<ASTNode>> read_tuple_parameters(const PycRef<PycCode>& code, PycModule* mod,
+                                                         PycBuffer& source, int& pos)
+{
+    std::vector<PycRef<ASTNode>> targets;
+    if (mod->verCompare(2, 7) != 0)
+        return targets;
+    for (int i = 0; i < code->argCount(); ++i) {
+        const auto name = code->getLocal(i);
+        if (name->strValue().empty() || name->strValue().front() != '.')
+            continue;
+        if (name->strValue() != "." + std::to_string(i))
+            throw std::runtime_error("invalid tuple parameter slot");
+        int opcode, operand;
+        bc_next(source, mod, opcode, operand, pos);
+        if (opcode != Pyc::LOAD_FAST_A || operand != i)
+            throw std::runtime_error("missing tuple parameter load");
+        const auto target = read_parameter_target(code, mod, source, pos, 0);
+        if (target.type() != ASTNode::NODE_TUPLE)
+            throw std::runtime_error("missing tuple parameter unpack");
+        if (targets.empty())
+            targets.resize(code->argCount());
+        targets[i] = target;
+    }
+    return targets;
+}
+
+static std::vector<PycRef<ASTNode>> read_tuple_parameters(const PycRef<PycCode>& code, PycModule* mod)
+{
+    PycBuffer source(code->code()->value(), code->code()->length());
+    int pos = 0;
+    return read_tuple_parameters(code, mod, source, pos);
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool hidden_comprehension = false,
@@ -172,6 +226,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     int opcode, operand;
     int curpos = 0;
     int pos = 0;
+    if (!hidden_comprehension)
+        read_tuple_parameters(code, mod, source, pos);
     int unpack = 0;
     std::vector<int> unpack_parents;
     bool else_pop = false;
@@ -3971,11 +4027,16 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             ASTFunction::defarg_t defargs = node.cast<ASTFunction>()->defargs();
             ASTFunction::defarg_t kwdefargs = node.cast<ASTFunction>()->kwdefargs();
             auto da = defargs.cbegin();
+            const auto tuple_parameters = read_tuple_parameters(code_src, mod);
             int narg = 0;
             for (int i=0; i<code_src->argCount(); i++) {
                 if (narg)
                     pyc_output << ", ";
-                pyc_output << code_src->getLocal(narg++)->value();
+                if (!tuple_parameters.empty() && tuple_parameters[narg])
+                    print_src(tuple_parameters[narg], mod, pyc_output);
+                else
+                    pyc_output << code_src->getLocal(narg)->value();
+                ++narg;
                 if ((code_src->argCount() - i) <= (int)defargs.size()) {
                     pyc_output << " = ";
                     print_src(*da++, mod, pyc_output);
@@ -4078,11 +4139,16 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 ASTFunction::defarg_t defargs = src.cast<ASTFunction>()->defargs();
                 ASTFunction::defarg_t kwdefargs = src.cast<ASTFunction>()->kwdefargs();
                 auto da = defargs.cbegin();
+                const auto tuple_parameters = read_tuple_parameters(code_src, mod);
                 int narg = 0;
                 for (int i = 0; i < code_src->argCount(); ++i) {
                     if (narg)
                         pyc_output << ", ";
-                    pyc_output << code_src->getLocal(narg++)->value();
+                    if (!tuple_parameters.empty() && tuple_parameters[narg])
+                        print_src(tuple_parameters[narg], mod, pyc_output);
+                    else
+                        pyc_output << code_src->getLocal(narg)->value();
+                    ++narg;
                     if ((code_src->argCount() - i) <= (int)defargs.size()) {
                         pyc_output << " = ";
                         print_src(*da++, mod, pyc_output);
