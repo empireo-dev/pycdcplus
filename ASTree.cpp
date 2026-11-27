@@ -3038,8 +3038,18 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 threads_to_loop_head(*code, mod, backedge, head);
                         }
                     }
-                    if (closes_for_arm || (after == offs && (pos == offs || redundant_forward ||
-                        closes_enclosing_test || (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos)))) {
+                    bool closes_handler_guard = false;
+                    if (after < offs && next == Pyc::JUMP_FORWARD_A && backedge == offs - after &&
+                        is_conditional_suite(curblock) && ends_handlers(after) && blocks.size() > 2) {
+                        auto enclosing = blocks;
+                        enclosing.pop();
+                        const auto handler = enclosing.top().try_cast<ASTCondBlock>();
+                        closes_handler_guard = handler && handler->blktype() == ASTBlock::BLK_EXCEPT &&
+                            handler->get_handler_mismatch() == after;
+                    }
+                    if (closes_for_arm || closes_handler_guard ||
+                        (after == offs && (pos == offs || redundant_forward ||
+                         closes_enclosing_test || (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos)))) {
                         const auto branch = curblock;
                         nxscriptpp_checked_block_pop(blocks);
                         curblock = nxscriptpp_checked_block_top(blocks);
