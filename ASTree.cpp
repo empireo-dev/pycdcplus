@@ -694,28 +694,41 @@ static bool threads_to_loop_head(const PycCode& code, PycModule* mod, int offset
     return false;
 }
 
-static bool is_integer_literal(const PycRef<ASTNode>& node)
+static int literal_type(const PycRef<ASTNode>& node)
 {
     const auto literal = node.try_cast<ASTObject>();
-    if (!literal)
-        return false;
-    const auto type = literal->object().type();
+    return literal ? literal->object().type() : PycObject::TYPE_NULL;
+}
+
+static bool is_integer_literal(int type)
+{
     return type == PycObject::TYPE_INT || type == PycObject::TYPE_INT64 ||
         type == PycObject::TYPE_LONG;
 }
 
-static bool is_foldable_integer_operator(ASTBinary::BinOp op)
+static bool is_numeric_literal(int type)
+{
+    return is_integer_literal(type) || type == PycObject::TYPE_FLOAT ||
+        type == PycObject::TYPE_BINARY_FLOAT || type == PycObject::TYPE_COMPLEX ||
+        type == PycObject::TYPE_BINARY_COMPLEX;
+}
+
+static bool is_foldable_literal_operation(ASTBinary::BinOp op, int left, int right)
 {
     switch (op) {
     case ASTBinary::BIN_ADD:
     case ASTBinary::BIN_SUBTRACT:
     case ASTBinary::BIN_MULTIPLY:
+        return is_numeric_literal(left) && is_numeric_literal(right);
+    case ASTBinary::BIN_MODULO:
+        return (left == PycObject::TYPE_STRING || left == PycObject::TYPE_INTERNED) &&
+            is_integer_literal(right);
     case ASTBinary::BIN_LSHIFT:
     case ASTBinary::BIN_RSHIFT:
     case ASTBinary::BIN_AND:
     case ASTBinary::BIN_OR:
     case ASTBinary::BIN_XOR:
-        return true;
+        return is_integer_literal(left) && is_integer_literal(right);
     default:
         return false;
     }
@@ -802,7 +815,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         }
     };
     int unpack = 0;
-    bool unoptimized_integer_operation = false;
+    bool unoptimized_literal_operation = false;
     std::vector<int> unpack_parents;
     const PycModule::ScopeLayout scoped_layout(*mod, *code);
     bool else_pop = false;
@@ -1254,9 +1267,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 PycRef<ASTNode> left = stack.top();
                 stack.pop();
-                if (!unoptimized_integer_operation && mod->verCompare(2, 7) == 0 &&
-                    is_foldable_integer_operator(op) && is_integer_literal(left) && is_integer_literal(right))
-                    unoptimized_integer_operation = true;
+                if (!unoptimized_literal_operation && mod->verCompare(2, 7) == 0 &&
+                    is_foldable_literal_operation(op, literal_type(left), literal_type(right)))
+                    unoptimized_literal_operation = true;
                 stack.push(new ASTBinary(left, right, op));
             }
             break;
@@ -5151,8 +5164,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
     cleanBuild = true;
     PycRef<ASTNodeList> result = new ASTNodeList(defblock->nodes());
-    if (unoptimized_integer_operation)
-        result->mark_unoptimized_integer_operation();
+    if (unoptimized_literal_operation)
+        result->mark_unoptimized_literal_operation();
     return result.cast<ASTNode>();
 }
 
@@ -6362,7 +6375,7 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
     PycRef<ASTNodeList> clean = source.cast<ASTNodeList>();
     const bool preserve_gap = mod->verCompare(2, 7) == 0 &&
         (code->lnTable()->strValue().find(char(0xff)) != std::string::npos ||
-         clean->has_unoptimized_integer_operation()) &&
+         clean->has_unoptimized_literal_operation()) &&
         mod->preserve_optimizer_gap();
     const bool module_scope = code.isIdent(mod->code());
     const bool gap_in_lambda = preserve_gap && inLambda;
