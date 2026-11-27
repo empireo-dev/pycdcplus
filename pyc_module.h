@@ -81,6 +81,15 @@ public:
     void refObject(PycRef<PycObject> obj) { m_refs.emplace_back(std::move(obj)); }
     PycRef<PycObject> getRef(int ref) const;
 
+    // Python 2.7 can thread a nested suite and a short-circuit form to
+    // identical destinations. An embedding caller can verify another layout.
+    void prefer_folded_branches() { m_fold_branches = true; }
+    bool has_branch_alternative() const { return m_branch_alternative; }
+    bool prefer_structured_branch() {
+        m_branch_alternative = true;
+        return !m_fold_branches;
+    }
+
     static bool isSupportedVersion(int major, int minor);
 
 private:
@@ -89,6 +98,8 @@ private:
 private:
     int m_maj, m_min;
     bool m_unicode;
+    bool m_fold_branches = false;
+    bool m_branch_alternative = false;
 
     PycRef<PycCode> m_code;
     std::vector<PycRef<PycString>> m_interns;

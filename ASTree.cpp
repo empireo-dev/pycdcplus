@@ -2117,13 +2117,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             bc_next(probe, mod, previous_op, previous_arg, at);
                         }
                         if (at == offs - 3 && previous_op == Pyc::RETURN_VALUE) {
-                            nested_shared_join = new_line;
+                            nested_shared_join = new_line && mod->prefer_structured_branch();
                         } else if (at == offs - 3 && previous_op == Pyc::JUMP_ABSOLUTE_A &&
                                    previous_arg == offs && previous_start == offs - 6) {
                             blocks.pop();
                             const auto parent = blocks.top();
                             blocks.push(curblock);
-                            nested_shared_join = new_line || parent->blktype() == ASTBlock::BLK_WHILE;
+                            const bool in_while = parent->blktype() == ASTBlock::BLK_WHILE;
+                            nested_shared_join = (in_while && curblock->blktype() == ASTBlock::BLK_IF) ||
+                                ((new_line || in_while) && mod->prefer_structured_branch());
                         }
                     }
                 }
@@ -2140,7 +2142,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     blocks.push(curblock);
                     loop_tail_disjunction = loop->blktype() == ASTBlock::BLK_FOR &&
                         !loop.cast<ASTIterBlock>()->isComprehension() &&
-                        loop.cast<ASTIterBlock>()->start() == offs;
+                        loop.cast<ASTIterBlock>()->start() == offs && mod->prefer_structured_branch();
                 }
 
                 if (nested_shared_join)
@@ -2481,7 +2483,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             // This guard jumps to the loop's last backedge.
                             // The earlier backedge closes the true arm of
                             // the enclosing conditional.
-                            closes_for_arm = exhaustion && *exhaustion - 3 == offs;
+                            closes_for_arm = exhaustion && *exhaustion - 3 == offs && mod->prefer_structured_branch();
                         }
                     }
                     if (closes_for_arm || (after == offs && (pos == offs || redundant_forward ||
@@ -2526,7 +2528,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const auto branch = curblock;
                         blocks.pop();
                         const auto loop = blocks.top();
-                        if (const auto join = for_tail_join(*code, mod, loop, offs, pos)) {
+                        if (const auto join = for_tail_join(*code, mod, loop, offs, pos); join && mod->prefer_structured_branch()) {
                             stack = stack_hist.top();
                             loop->append(branch.cast<ASTNode>());
                             curblock = new ASTBlock(ASTBlock::BLK_ELSE, *join);
@@ -3580,8 +3582,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 blocks.push(curblock);
                                 closes_outer_suite = is_conditional_suite(parent) && parent->end() == next_pos;
                             }
-                            const bool outer_alternate = forward && target >= next_pos &&
-                                closes_outer_suite && curblock->end() == next_pos;
+                            const bool outer_alternate = forward && closes_outer_suite && curblock->end() == next_pos &&
+                                (target > next_pos || (target == next_pos && mod->prefer_structured_branch()));
                             bool handler_exit = false;
                             if (forward && curblock->blktype() == ASTBlock::BLK_EXCEPT && !lookahead.atEof()) {
                                 int following, unused;
