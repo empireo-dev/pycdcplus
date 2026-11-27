@@ -36,6 +36,7 @@ static bool printDocstringAndGlobals = false;
 /* Use this to keep track of whether we need to print a class or module docstring */
 static bool printClassDocstring = true;
 static std::string_view private_class_name;
+static bool preserve_offset_gaps = false;
 
 // shortcut for all top/pop calls
 static PycRef<ASTNode> StackPopTop(FastStack& stack)
@@ -5918,11 +5919,13 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             bool first = true;
             cur_indent++;
             for (const auto& val : node.cast<ASTMap>()->values()) {
-                if (first)
-                    pyc_output << "\n";
-                else
-                    pyc_output << ",\n";
-                start_line(cur_indent, pyc_output);
+                if (preserve_offset_gaps) {
+                    if (!first)
+                        pyc_output << ", ";
+                } else {
+                    pyc_output << (first ? "\n" : ",\n");
+                    start_line(cur_indent, pyc_output);
+                }
                 print_src(val.first, mod, pyc_output);
                 pyc_output << ": ";
                 print_src(val.second, mod, pyc_output);
@@ -6646,6 +6649,23 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         return;
     }
     code_seen.insert((PycCode *)code);
+
+    struct RestoreOffsetLayout {
+        bool previous;
+        ~RestoreOffsetLayout() { preserve_offset_gaps = previous; }
+    } restore{preserve_offset_gaps};
+    preserve_offset_gaps = false;
+    if (mod->verCompare(2, 7) == 0) {
+        const auto& lines = code->lnTable()->strValue();
+        for (std::size_t i = 0; i + 1 < lines.size(); i += 2) {
+            if (static_cast<unsigned char>(lines[i]) == 255) {
+                // Keep a large dictionary on one source line in this scope.
+                // Replacing an address delta with blank lines affects parents.
+                preserve_offset_gaps = true;
+                break;
+            }
+        }
+    }
 
     PycRef<ASTNode> source = BuildFromCode(code, mod);
 
