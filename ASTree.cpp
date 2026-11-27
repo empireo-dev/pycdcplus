@@ -4005,10 +4005,24 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         break;
                     }
 
-                    // Return private names back to their original name
-                    const std::string class_prefix = std::string("_") + code->name()->strValue();
-                    if (varname->startsWith(class_prefix + std::string("__")))
-                        varname->setValue(varname->strValue().substr(class_prefix.size()));
+                    // CPython drops a class name's leading underscores
+                    // when it mangles a private declaration.
+                    if (mod->verCompare(2, 7) == 0 && printClassDocstring && !code.isIdent(mod->code())) {
+                        const auto& class_name = code->name()->strValue();
+                        const auto start = class_name.find_first_not_of('_');
+                        if (start != std::string::npos) {
+                            const auto prefix = "_" + class_name.substr(start);
+                            if (varname->startsWith(prefix + "__")) {
+                                const auto name = varname->strValue().substr(prefix.size());
+                                varname = new PycString();
+                                varname->setValue(name);
+                            }
+                        }
+                    } else if (mod->verCompare(2, 7) != 0) {
+                        const auto prefix = "_" + code->name()->strValue();
+                        if (varname->startsWith(prefix + "__"))
+                            varname->setValue(varname->strValue().substr(prefix.size()));
+                    }
 
                     PycRef<ASTNode> name = new ASTName(varname);
 
