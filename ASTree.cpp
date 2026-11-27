@@ -1073,15 +1073,20 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             const bool ends_at_handler_marker =
                 suite->blktype() == ASTBlock::BLK_ELSE && suite->end() == pos + 1;
             if (suite->is_value_alternate() ||
-                !(is_conditional_suite(suite) || suite->blktype() == ASTBlock::BLK_ELSE) ||
-                (suite->end() != target && !ends_at_handler_marker))
+                !(is_conditional_suite(suite) || suite->blktype() == ASTBlock::BLK_ELSE))
                 break;
             enclosing.pop();
+            const auto inner_try = enclosing.top().try_cast<ASTContainerBlock>();
+            const bool completed_try_else = suite->blktype() == ASTBlock::BLK_ELSE && inner_try &&
+                inner_try->hasExcept() && !inner_try->hasFinally() && inner_try->end() <= curpos;
+            if (suite->end() != target && !ends_at_handler_marker &&
+                !(completed_try_else && suite->end() == curpos)) {
+                enclosing.push(suite);
+                break;
+            }
             ++suites;
             ++snapshots;
-            const auto inner_try = enclosing.top().try_cast<ASTContainerBlock>();
-            if (suite->blktype() == ASTBlock::BLK_ELSE && inner_try && inner_try->hasExcept() &&
-                !inner_try->hasFinally() && inner_try->end() <= curpos) {
+            if (completed_try_else) {
                 // A completed inner try/else and its enclosing handler can
                 // share the jump that skips the outer else.
                 enclosing.pop();
