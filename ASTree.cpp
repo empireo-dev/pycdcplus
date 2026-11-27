@@ -3652,25 +3652,53 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     (is_conditional_suite(curblock) || curblock->blktype() == ASTBlock::BLK_ELSE)) {
                     auto enclosing = blocks;
                     std::size_t open_suites = 0;
+                    std::size_t snapshots = 0;
+                    bool completed_exception_else = false;
                     while (is_conditional_suite(enclosing.top()) ||
                            enclosing.top()->blktype() == ASTBlock::BLK_ELSE) {
+                        const auto suite = enclosing.top();
                         enclosing.pop();
                         ++open_suites;
+                        ++snapshots;
+                        if (suite->blktype() == ASTBlock::BLK_ELSE && suite->end() == curpos &&
+                            !suite->is_value_alternate()) {
+                            const auto handler = enclosing.top().try_cast<ASTContainerBlock>();
+                            if (handler && handler->hasExcept() && !handler->hasFinally()) {
+                                enclosing.pop();
+                                ++open_suites;
+                                completed_exception_else = true;
+                            }
+                        }
                     }
                     const auto owner = enclosing.top();
                     const bool closes_for = owner->blktype() == ASTBlock::BLK_FOR &&
                         owner.cast<ASTIterBlock>()->exhaustion() == curpos;
                     const bool closes_while = owner->blktype() == ASTBlock::BLK_WHILE &&
                         owner->end() == curpos && !owner.cast<ASTCondBlock>()->is_unconditional_loop();
-                    // POP_BLOCK is the iterator's real exit. Threaded
-                    // conditions can leave parser-only suites still open.
-                    if ((closes_for || closes_while) && stack_hist.size() >= open_suites) {
+                    bool starts_finally = false;
+                    if (owner->blktype() == ASTBlock::BLK_TRY && enclosing.size() > 1 && !source.atEof()) {
+                        enclosing.pop();
+                        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+                        if (container && container->hasFinally() && !container->hasExcept()) {
+                            auto probe = source;
+                            int after = pos, next, arg;
+                            bc_next(probe, mod, next, arg, after);
+                            starts_finally = next == Pyc::LOAD_CONST_A && after == container->finally() &&
+                                code->getConst(arg) == Pyc_None;
+                        }
+                    }
+                    // Only real VM blocks consume POP_BLOCK. Finish any
+                    // parser-only suites whose enclosing block exits here.
+                    if ((starts_finally || (!completed_exception_else && (closes_for || closes_while))) &&
+                        stack_hist.size() >= snapshots) {
                         for (; open_suites > 0; --open_suites) {
                             const auto suite = curblock;
                             blocks.pop();
                             curblock = blocks.top();
-                            stack = stack_hist.top();
-                            stack_hist.pop();
+                            if (suite->blktype() != ASTBlock::BLK_CONTAINER) {
+                                stack = stack_hist.top();
+                                stack_hist.pop();
+                            }
                             if (suite->blktype() != ASTBlock::BLK_ELSE || suite->size() != 0)
                                 curblock->append(suite.cast<ASTNode>());
                         }
