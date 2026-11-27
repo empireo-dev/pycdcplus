@@ -3605,13 +3605,24 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             {
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_IF &&
                     curblock->size() == 0 && curblock->end() == pos &&
-                    !value_conditions.empty() && value_conditions.back().owner == curblock &&
-                    !stack_hist.empty()) {
-                    const int join = value_conditions.back().end;
+                    !value_conditions.empty() && !stack_hist.empty()) {
+                    const auto& value = value_conditions.back();
+                    bool in_short_circuit_arm = value.owner == curblock;
+                    if (!in_short_circuit_arm && blocks.size() > 1) {
+                        blocks.pop();
+                        const auto parent = blocks.top();
+                        blocks.push(curblock);
+                        // The short-circuit's right operand can itself be
+                        // a conditional expression with an inlined return.
+                        in_short_circuit_arm = value.owner == parent &&
+                            value.stack_base == stack_hist.top().get_size() &&
+                            stack.get_size() == value.stack_base + 1;
+                    }
+                    const int join = value.end;
                     PycBuffer target(code->code()->value() + join, code->code()->length() - join);
                     int next, unused, after = join;
                     bc_next(target, mod, next, unused, after);
-                    if (next == Pyc::RETURN_VALUE && target.atEof()) {
+                    if (in_short_circuit_arm && next == Pyc::RETURN_VALUE && target.atEof()) {
                         while (!value_conditions.empty() && value_conditions.back().end == join &&
                                value_conditions.back().owner == curblock)
                             finish_value_condition();
@@ -3622,6 +3633,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         curblock->append(branch.cast<ASTNode>());
                         stack_hist.push(stack);
                         curblock = new ASTBlock(ASTBlock::BLK_ELSE, join);
+                        curblock->mark_value_alternate();
                         curblock->init(ASTCondBlock::PRE_POPPED);
                         blocks.push(curblock);
                         break;
