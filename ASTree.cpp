@@ -2550,14 +2550,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         // The provisional end is the success join. The
                         // mismatch edge delimits this clause.
                         if ((!container || container->get_shared_exit() < 0) &&
-                            !begins_handler(offs) && !ends_handlers(offs))
+                            !begins_handler(offs))
                             except_end = placeholder_end;
                         stack_hist.pop();
                     }
 
                     ifblk = new ASTCondBlock(ASTBlock::BLK_EXCEPT, except_end, cond.cast<ASTCompare>()->right(), false);
-                    if (mod->verCompare(2, 7) == 0)
+                    if (mod->verCompare(2, 7) == 0) {
                         ifblk->set_handler_entry(pos);
+                        ifblk->set_handler_mismatch(offs);
+                    }
                 } else if (curblock->blktype() == ASTBlock::BLK_ELSE
                            && curblock->size() == 0 && !curblock->is_value_alternate() && starts_elif) {
                     // Only a conditional alternate can be rendered as elif.
@@ -4050,13 +4052,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
                 curblock->append(new ASTRaise(paramList));
 
-                if (curblock->blktype() == ASTBlock::BLK_EXCEPT && curblock->end() > pos &&
-                    (begins_handler(curblock->end()) || ends_handlers(curblock->end())) && !source.atEof()) {
-                    const auto next = Pyc::ByteToOpcode(2, 7,
-                        static_cast<unsigned char>(code->code()->value()[pos]));
-                    if (next != Pyc::JUMP_ABSOLUTE_A && next != Pyc::JUMP_FORWARD_A &&
-                        is_unentered_region(*code, mod, pos, curblock->end()))
-                        break;
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT &&
+                    !source.atEof()) {
+                    const int mismatch = curblock.cast<ASTCondBlock>()->get_handler_mismatch();
+                    if (mismatch > pos && (begins_handler(mismatch) || ends_handlers(mismatch))) {
+                        const auto next = Pyc::ByteToOpcode(2, 7,
+                            static_cast<unsigned char>(code->code()->value()[pos]));
+                        if (next != Pyc::JUMP_ABSOLUTE_A && next != Pyc::JUMP_FORWARD_A &&
+                            is_unentered_region(*code, mod, pos, mismatch))
+                            break;
+                    }
                 }
 
                 if ((curblock->blktype() == ASTBlock::BLK_IF

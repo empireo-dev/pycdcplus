@@ -635,6 +635,8 @@ public:
     int get_join() const { return _join; }
     void set_handler_entry(int pos) { _handler_entry = pos; }
     int get_handler_entry() const { return _handler_entry; }
+    void set_handler_mismatch(int pos) { _handler_mismatch = pos; }
+    int get_handler_mismatch() const { return _handler_mismatch; }
     void expect_binding(bool value) { _expect_binding = value; }
     bool expects_binding() const { return _expect_binding; }
     void set_binding(PycRef<ASTNode> target) { _binding = std::move(target); _expect_binding = false; }
@@ -665,6 +667,7 @@ private:
     bool _guarded_assertion = false;
     bool _separate_body_test = false;
     int _handler_entry = -1;
+    int _handler_mismatch = -1;
     bool _expect_binding = false;
     PycRef<ASTNode> _binding;
 };
