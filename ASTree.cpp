@@ -1037,10 +1037,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         auto enclosing = blocks;
         unsigned suites = 0;
         unsigned snapshots = 0;
-        while (enclosing.size() > 2 && enclosing.top()->end() == target &&
-               !enclosing.top()->is_value_alternate() &&
-               (is_conditional_suite(enclosing.top()) || enclosing.top()->blktype() == ASTBlock::BLK_ELSE)) {
+        while (enclosing.size() > 2) {
             const auto suite = enclosing.top();
+            const bool ends_at_handler_marker =
+                suite->blktype() == ASTBlock::BLK_ELSE && suite->end() == pos + 1;
+            if (suite->is_value_alternate() ||
+                !(is_conditional_suite(suite) || suite->blktype() == ASTBlock::BLK_ELSE) ||
+                (suite->end() != target && !ends_at_handler_marker))
+                break;
             enclosing.pop();
             ++suites;
             ++snapshots;
@@ -1080,7 +1084,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     };
     const auto finish_try_else_in_guard = [&](int64_t target) {
         if (mod->verCompare(2, 7) != 0 || curblock->blktype() != ASTBlock::BLK_ELSE ||
-            curblock->is_value_alternate() || target < pos || target > code->code()->length() ||
+            curblock->is_value_alternate() || target < 0 || target > code->code()->length() ||
             (target == pos && curblock->end() != pos) || blocks.size() < 4 || stack_hist.size() < 2)
             return;
         auto enclosing = blocks;
@@ -1096,7 +1100,18 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             !is_conditional_suite(guard) || guard->end() != pos)
             return;
 
-        if (target != curblock->end()) {
+        if (target < pos) {
+            // The try's else may close on a loop backedge also reached
+            // through one of the handler's forward jump aliases.
+            if (curblock->end() <= pos ||
+                !threads_to_loop_head(*code, mod, curblock->end(), static_cast<int>(target)))
+                return;
+            while (enclosing.size() > 1 && is_conditional_suite(enclosing.top()))
+                enclosing.pop();
+            const auto loop = enclosing.top();
+            if (!loop_tail_join(*code, mod, loop, static_cast<int>(target), pos))
+                return;
+        } else if (target != curblock->end()) {
             // The exception handler may exit through a jump over END_FINALLY.
             const auto handler_exit = forward_destination(*code, mod, curblock->end());
             if (!handler_exit || handler_exit != forward_destination(*code, mod, static_cast<int>(target)))
@@ -3088,8 +3103,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         auto enclosing = blocks;
                         enclosing.pop();
                         const auto parent = enclosing.top();
-                        if (is_conditional_suite(parent) && parent->end() == after) {
+                        bool closes_try_else = false;
+                        if (parent->blktype() == ASTBlock::BLK_ELSE && !parent->is_value_alternate() &&
+                            parent->end() == offs && enclosing.size() > 3) {
                             enclosing.pop();
+                            const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+                            enclosing.pop();
+                            closes_try_else = container && container->hasExcept() && !container->hasFinally() &&
+                                container->end() <= curpos && is_conditional_suite(enclosing.top()) &&
+                                enclosing.top()->end() == after;
+                        } else if (is_conditional_suite(parent) && parent->end() == after) {
+                            enclosing.pop();
+                        }
+                        if (closes_try_else || (is_conditional_suite(parent) && parent->end() == after)) {
                             // The separator can be inside another guard
                             // enclosing the same loop iteration.
                             int suite_limit = code->code()->length();
@@ -3108,7 +3134,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             const auto exhaustion = loop_tail_join(*code, mod, enclosing.top(), head, after);
                             // Both transfers return to the same iteration.
                             // The second separates the outer conditional arms.
-                            closes_for_arm = exhaustion && offs < std::min(*exhaustion, suite_limit) &&
+                            closes_for_arm = exhaustion && offs < *exhaustion &&
+                                (closes_try_else || offs < suite_limit) &&
                                 threads_to_loop_head(*code, mod, offs, head) &&
                                 threads_to_loop_head(*code, mod, backedge, head);
                         }
