@@ -1023,14 +1023,25 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             return false;
         auto enclosing = blocks;
         unsigned suites = 0;
+        unsigned snapshots = 0;
         while (enclosing.size() > 2 && enclosing.top()->end() == target &&
                !enclosing.top()->is_value_alternate() &&
                (is_conditional_suite(enclosing.top()) || enclosing.top()->blktype() == ASTBlock::BLK_ELSE)) {
+            const auto suite = enclosing.top();
             enclosing.pop();
             ++suites;
+            ++snapshots;
+            const auto inner_try = enclosing.top().try_cast<ASTContainerBlock>();
+            if (suite->blktype() == ASTBlock::BLK_ELSE && inner_try && inner_try->hasExcept() &&
+                !inner_try->hasFinally() && inner_try->end() <= curpos) {
+                // A completed inner try/else and its enclosing handler can
+                // share the jump that skips the outer else.
+                enclosing.pop();
+                ++suites;
+            }
         }
         if (enclosing.size() < 2 || enclosing.top()->blktype() != ASTBlock::BLK_EXCEPT ||
-            stack_hist.size() <= suites)
+            stack_hist.size() <= snapshots)
             return false;
         const auto handler = enclosing.top();
         enclosing.pop();
@@ -1043,8 +1054,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         for (unsigned i = 0; i < suites; ++i) {
             const auto suite = curblock;
             blocks.pop();
-            stack = stack_hist.top();
-            stack_hist.pop();
+            if (suite->blktype() != ASTBlock::BLK_CONTAINER) {
+                stack = stack_hist.top();
+                stack_hist.pop();
+            }
             curblock = blocks.top();
             if (suite->blktype() != ASTBlock::BLK_ELSE || suite->size() != 0)
                 curblock->append(suite.cast<ASTNode>());
