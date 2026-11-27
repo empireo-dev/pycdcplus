@@ -4741,6 +4741,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 curblock->append(new ASTReturn(value));
 
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT) {
+                    const auto handler = curblock.cast<ASTCondBlock>();
+                    const int boundary = handler->get_handler_mismatch();
+                    if (boundary > pos + 3 && ends_handlers(boundary) &&
+                        is_unentered_region(*code, mod, pos, boundary - 3)) {
+                        PycBuffer tail(code->code()->value() + boundary - 3, 3);
+                        int at = boundary - 3, jump, arg;
+                        bc_next(tail, mod, jump, arg, at);
+                        if (jump == Pyc::JUMP_FORWARD_A && at == boundary && arg == 1) {
+                            // A return does not move unreachable statements
+                            // outside the handler's compiler-generated exit.
+                            break;
+                        }
+                    }
+                }
+
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELSE &&
                     !curblock->is_value_alternate() && curblock->end() > pos && !source.atEof()) {
                     auto probe = source;
