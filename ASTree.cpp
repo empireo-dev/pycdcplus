@@ -370,11 +370,14 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
         if (pos >= limit || condition.terms.size() < 3)
             continue;
         bool joins_later_test = false;
+        bool skips_to_body = false;
         std::optional<int> failure;
         for (size_t i = 0; i < condition.terms.size(); ++i) {
             const int target = condition.terms[i].taken;
-            if (target == pos)
+            if (target == pos) {
+                skips_to_body |= condition.terms[i].taken_when_true && i + 1 < condition.terms.size();
                 continue;
+            }
             const auto begin = condition.terms.begin() + i + 1;
             const auto next = std::find_if(begin, condition.terms.end(),
                 [target](const TestedTerm& value) { return value.start == target; });
@@ -389,9 +392,9 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
             }
             failure = target;
         }
-        if (joins_later_test && failure) {
+        if (failure && (joins_later_test || skips_to_body)) {
             condition.operations = compose_test(condition.terms, 0, condition.terms.size(), pos, *failure);
-            if (!condition.operations.empty()) {
+            if (!condition.operations.empty() && (joins_later_test || mod->prefer_structured_branch())) {
                 condition.failure = *failure;
                 return condition;
             }
