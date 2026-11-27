@@ -2392,16 +2392,27 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         if (stack.empty())
                             throw std::runtime_error("missing value condition operand");
                         auto left = StackPopTop(stack);
+                        const bool disjunction = opcode == Pyc::JUMP_IF_TRUE_OR_POP_A;
+                        const auto operation = disjunction ? ASTBinary::BIN_LOG_OR : ASTBinary::BIN_LOG_AND;
                         // Mixed value expressions use a tested prefix, e.g. (a and b) or c.
                         while (curblock->size() == 0 && curblock->end() == pos &&
                                curblock->inited() == ASTCondBlock::PRE_POPPED &&
                                (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF)) {
                             const auto prefix = curblock.cast<ASTCondBlock>();
-                            const bool disjunction = opcode == Pyc::JUMP_IF_TRUE_OR_POP_A;
                             if (prefix->negative() == disjunction)
                                 break;
                             if (stack_hist.empty() || stack_hist.top().get_size() != stack.get_size())
                                 throw std::runtime_error("invalid mixed value condition stack");
+                            // The guard covers all value tests sharing this join.
+                            // Assemble them before combining with the guard.
+                            while (!value_conditions.empty()) {
+                                const auto& pending = value_conditions.back();
+                                if (pending.owner != curblock || pending.end != operand ||
+                                    pending.operation != operation || pending.stack_base != stack.get_size())
+                                    break;
+                                left = new ASTBinary(pending.left, left, operation);
+                                value_conditions.pop_back();
+                            }
                             left = new ASTBinary(prefix->cond(), left,
                                 prefix->negative() ? ASTBinary::BIN_LOG_OR : ASTBinary::BIN_LOG_AND);
                             stack_hist.pop();
@@ -2410,9 +2421,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
                         if (!value_conditions.empty() && operand > value_conditions.back().end)
                             throw std::runtime_error("unsupported value condition nesting");
-                        value_conditions.push_back({operand, stack.get_size(), left,
-                            opcode == Pyc::JUMP_IF_FALSE_OR_POP_A ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR,
-                            curblock});
+                        value_conditions.push_back({operand, stack.get_size(), left, operation, curblock});
                         break;
                     }
                 }
