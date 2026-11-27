@@ -972,10 +972,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         exception_entries = code->exceptionTableEntries();
     }
 
-    const auto begins_bare_handler = [&] {
-        if (mod->verCompare(2, 7) != 0 || pos > code->code()->length() - 3)
+    const auto begins_bare_handler = [&](int offset) {
+        if (mod->verCompare(2, 7) != 0 || offset < 0 || offset > code->code()->length() - 3)
             return false;
-        const auto* entry = reinterpret_cast<const unsigned char*>(code->code()->value() + pos);
+        const auto* entry = reinterpret_cast<const unsigned char*>(code->code()->value() + offset);
         return Pyc::ByteToOpcode(2, 7, entry[0]) == Pyc::POP_TOP &&
             entry[0] == entry[1] && entry[1] == entry[2];
     };
@@ -1070,7 +1070,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             }
 
             const auto previous = prev.cast<ASTCondBlock>();
-            if (loop_handler && previous->cond() && begins_bare_handler()) {
+            if (loop_handler && previous->cond() && begins_bare_handler(pos)) {
                 open_bare_handler();
             } else if (loop_handler && loop_handler->get_shared_exit() >= 0 && !source.atEof()) {
                 auto probe = source;
@@ -1093,7 +1093,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         }
 
         if (curblock->blktype() == ASTBlock::BLK_CONTAINER && curblock->size() != 0 &&
-            begins_bare_handler()) {
+            begins_bare_handler(pos)) {
             // A return or raise already closed the typed handler, but
             // its unmatched exception edge starts a bare clause here.
             const auto previous = curblock->nodes().back().try_cast<ASTCondBlock>();
@@ -2532,7 +2532,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         curblock = nxscriptpp_checked_block_top(blocks);
 
                         const auto container = curblock.try_cast<ASTContainerBlock>();
-                        if (!container || container->get_shared_exit() < 0)
+                        // Preserve the mismatch edge when it opens a bare
+                        // clause. The provisional end is the success join.
+                        if ((!container || container->get_shared_exit() < 0) &&
+                            !begins_bare_handler(offs))
                             except_end = placeholder_end;
                         stack_hist.pop();
                     }
