@@ -538,9 +538,14 @@ static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
     const auto bytes = code.code();
     int64_t exhausted;
     if (block->blktype() == ASTBlock::BLK_WHILE) {
-        if (block.cast<ASTCondBlock>()->get_loop_start() != head)
+        const auto loop = block.cast<ASTCondBlock>();
+        if (loop->get_loop_start() != head)
             return {};
         exhausted = block->end();
+        // SETUP_LOOP already established the aligned final backedge
+        // of a constant-true loop, which has no POP_BLOCK.
+        if (loop->is_unconditional_loop() && exhausted > int64_t(alternate) + 3)
+            return static_cast<int>(exhausted);
     } else if (block->blktype() == ASTBlock::BLK_FOR) {
         const auto loop = block.cast<ASTIterBlock>();
         if (loop->isComprehension() || loop->start() != head)
@@ -3019,8 +3024,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             while (enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
                                    enclosing.top()->end() < curpos)
                                 enclosing.pop();
-                            const auto loop = enclosing.top().try_cast<ASTIterBlock>();
-                            const int head = loop && !loop->isComprehension() ? loop->start() : backedge;
+                            const auto loop = enclosing.top();
+                            int head = backedge;
+                            if (loop->blktype() == ASTBlock::BLK_FOR)
+                                head = loop.cast<ASTIterBlock>()->start();
+                            else if (loop->blktype() == ASTBlock::BLK_WHILE)
+                                head = loop.cast<ASTCondBlock>()->get_loop_start();
                             const auto exhaustion = loop_tail_join(*code, mod, enclosing.top(), head, after);
                             // Both transfers return to the same iteration.
                             // The second separates the outer conditional arms.
