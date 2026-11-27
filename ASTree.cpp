@@ -873,6 +873,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         exception_entries = code->exceptionTableEntries();
     }
 
+    const auto begins_bare_handler = [&] {
+        if (mod->verCompare(2, 7) != 0 || pos > code->code()->length() - 3)
+            return false;
+        const auto* entry = reinterpret_cast<const unsigned char*>(code->code()->value() + pos);
+        return Pyc::ByteToOpcode(2, 7, entry[0]) == Pyc::POP_TOP &&
+            entry[0] == entry[1] && entry[1] == entry[2];
+    };
+    const auto open_bare_handler = [&] {
+        stack_hist.push(stack);
+        curblock = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, nullptr);
+        curblock->init();
+        blocks.push(curblock);
+    };
     while (!source.atEof()) {
 #if defined(BLOCK_DEBUG) || defined(STACK_DEBUG)
         fprintf(stderr, "%-7d", pos);
@@ -957,7 +970,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 curblock->append(prev.cast<ASTNode>());
             }
 
-            if (loop_handler && loop_handler->get_shared_exit() >= 0 && !source.atEof()) {
+            const auto previous = prev.cast<ASTCondBlock>();
+            if (loop_handler && previous->cond() && begins_bare_handler()) {
+                open_bare_handler();
+            } else if (loop_handler && loop_handler->get_shared_exit() >= 0 && !source.atEof()) {
                 auto probe = source;
                 int after = pos, next, arg;
                 bc_next(probe, mod, next, arg, after);
@@ -975,6 +991,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 curblock = nxscriptpp_checked_block_top(blocks);
                 curblock->append(cont.cast<ASTNode>());
             }
+        }
+
+        if (curblock->blktype() == ASTBlock::BLK_CONTAINER && curblock->size() != 0 &&
+            begins_bare_handler()) {
+            // A return or raise already closed the typed handler, but
+            // its unmatched exception edge starts a bare clause here.
+            const auto previous = curblock->nodes().back().try_cast<ASTCondBlock>();
+            if (previous && previous->blktype() == ASTBlock::BLK_EXCEPT &&
+                previous->cond() && previous->end() == pos)
+                open_bare_handler();
         }
 
         curpos = pos;
