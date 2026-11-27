@@ -77,6 +77,8 @@ public:
     }
     void set_line_gap() { _line_gap = true; }
     bool has_line_gap() const { return _line_gap; }
+    void mark_unoptimized_integer_operation() { _unoptimized_integer_operation = true; }
+    bool has_unoptimized_integer_operation() const { return _unoptimized_integer_operation; }
 
 protected:
     ASTNodeList(list_t nodes, ASTNode::Type type)
@@ -85,6 +87,7 @@ protected:
 private:
     list_t m_nodes;
     bool _line_gap = false;
+    bool _unoptimized_integer_operation = false;
 };
 
 
