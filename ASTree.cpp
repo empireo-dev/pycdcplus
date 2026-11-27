@@ -405,8 +405,10 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
     return false;
 }
 
-static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycModule* mod,
-                                                          int pos, TestedTerm first, int limit,
+static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset);
+
+static std::optional<TestedCondition> find_test_condition(const PycCode& code, PycBuffer source,
+                                                          PycModule* mod, int pos, TestedTerm first, int limit,
                                                           const std::stack<PycRef<ASTBlock>>& blocks,
                                                           bool in_comprehension)
 {
@@ -422,19 +424,36 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
         condition.terms.push_back(term);
         if (pos >= limit)
             continue;
+        std::optional<std::vector<TestedTerm>> threaded;
+        if (pos <= code.code()->length() - 3) {
+            const auto following = Pyc::ByteToOpcode(2, 7, static_cast<unsigned char>(code.code()->value()[pos]));
+            if (following == Pyc::JUMP_ABSOLUTE_A || following == Pyc::JUMP_FORWARD_A) {
+                const auto success = forward_destination(code, mod, pos);
+                if (success && *success != pos) {
+                    // An empty true suite can jump immediately to the join.
+                    // Earlier successful tests can bypass that jump.
+                    threaded = condition.terms;
+                    for (auto& term : *threaded) {
+                        if (term.taken > pos && forward_destination(code, mod, term.taken) == success)
+                            term.taken = pos;
+                    }
+                }
+            }
+        }
+        const auto& terms = threaded ? *threaded : condition.terms;
         bool joins_later_test = false;
         bool skips_to_body = false;
         std::optional<int> failure;
-        for (size_t i = 0; i < condition.terms.size(); ++i) {
-            const int target = condition.terms[i].taken;
+        for (size_t i = 0; i < terms.size(); ++i) {
+            const int target = terms[i].taken;
             if (target == pos) {
                 skips_to_body |= condition.terms[i].taken_when_true && i + 1 < condition.terms.size();
                 continue;
             }
-            const auto begin = condition.terms.begin() + i + 1;
-            const auto next = std::find_if(begin, condition.terms.end(),
+            const auto begin = terms.begin() + i + 1;
+            const auto next = std::find_if(begin, terms.end(),
                 [target](const TestedTerm& value) { return value.start == target; });
-            if (next != condition.terms.end()) {
+            if (next != terms.end()) {
                 joins_later_test |= next != begin;
                 continue;
             }
@@ -470,7 +489,7 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
         const bool loop_failure = failure && loop_head && *failure == *loop_head;
         if (failure && (joins_later_test || skips_to_body) &&
             (condition.terms.size() >= 3 || loop_failure)) {
-            condition.operations = compose_test(condition.terms, 0, condition.terms.size(), pos, *failure);
+            condition.operations = compose_test(terms, 0, terms.size(), pos, *failure);
             if (!condition.operations.empty() && (joins_later_test || mod->prefer_structured_branch())) {
                 condition.failure = *failure;
                 if (prefix) {
@@ -2208,7 +2227,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                          curblock->blktype() == ASTBlock::BLK_ELSE ||
                          (curblock->blktype() == ASTBlock::BLK_FOR && !in_comprehension))) {
                         const int limit = curblock->end() > pos ? curblock->end() : code->code()->length();
-                        tested_condition = find_test_condition(source, mod, pos,
+                        tested_condition = find_test_condition(*code, source, mod, pos,
                             {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit, blocks,
                             in_comprehension);
                     }
