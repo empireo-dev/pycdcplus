@@ -3157,8 +3157,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         // explicit continue and threaded it to the same loop.
                         break;
                     }
+                    const bool empty_elif = mod->verCompare(2, 7) == 0 && block_type == ASTBlock::BLK_ELIF &&
+                        curblock->size() == 0 && curblock->end() == pos &&
+                        curblock.cast<ASTCondBlock>()->get_join() > pos;
                     if (mod->verCompare(2, 7) == 0 && !stack_hist.empty() && blocks.size() > 1 &&
-                        (curblock->end() >= pos || curblock->end() == offs) && line_start_at(curpos) != curpos) {
+                        (curblock->end() >= pos || curblock->end() == offs) &&
+                        (empty_elif || line_start_at(curpos) != curpos)) {
                         auto enclosing = blocks;
                         const bool same_depth = stack.get_size() == stack_hist.top().get_size();
                         std::size_t children = 0;
@@ -3177,7 +3181,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
                         const auto branch = enclosing.top();
                         if (mod->prefer_structured_branch() && is_conditional_suite(branch) &&
-                            branch->end() == pos && (branch->size() != 0 || children) &&
+                            branch->end() == pos && (branch->size() != 0 || children || empty_elif) &&
                             enclosing.size() > 1 && same_depth && stack_hist.size() > children) {
                             enclosing.pop();
                             const auto owner = enclosing.top();
@@ -3194,7 +3198,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 enclosing.pop();
                             }
                             const auto loop = enclosing.top();
-                            if (const auto join = loop_tail_join(*code, mod, loop, offs, pos)) {
+                            const auto join = loop_tail_join(*code, mod, loop, offs, pos);
+                            if (join && (!empty_elif || branch.cast<ASTCondBlock>()->get_join() ==
+                                            std::min(suite_limit, *join))) {
+                                // An empty elif can exit directly to the
+                                // loop head while its false path opens an else.
                                 // An inner alternate and the enclosing true
                                 // suite can share this threaded separator.
                                 for (; children > 0; --children) {
