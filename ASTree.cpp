@@ -1053,8 +1053,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     };
     const auto finish_try_else_in_guard = [&](int64_t target) {
         if (mod->verCompare(2, 7) != 0 || curblock->blktype() != ASTBlock::BLK_ELSE ||
-            curblock->is_value_alternate() || target <= pos || target > code->code()->length() ||
-            blocks.size() < 4 || stack_hist.size() < 2)
+            curblock->is_value_alternate() || target < pos || target > code->code()->length() ||
+            (target == pos && curblock->end() != pos) || blocks.size() < 4 || stack_hist.size() < 2)
             return;
         auto enclosing = blocks;
         enclosing.pop();
@@ -4446,6 +4446,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     auto probe = source;
                     int next, arg, after = pos;
                     bc_next(probe, mod, next, arg, after);
+                    if (next == Pyc::JUMP_FORWARD_A && arg == 0 && after == curblock->end() &&
+                        blocks.size() >= 4) {
+                        auto enclosing = blocks;
+                        enclosing.pop();
+                        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+                        enclosing.pop();
+                        if (container && container->hasExcept() && !container->hasFinally() &&
+                            is_conditional_suite(enclosing.top()) && enclosing.top()->end() == after)
+                            break;
+                    }
                     if (next != Pyc::JUMP_FORWARD_A && next != Pyc::JUMP_ABSOLUTE_A &&
                         is_unentered_region(*code, mod, pos, curblock->end()))
                         break;
