@@ -1087,6 +1087,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         enclosing.pop();
         const auto container = enclosing.top().try_cast<ASTContainerBlock>();
         enclosing.pop();
+        const auto owner = enclosing.top();
+        while (enclosing.size() > 1 && enclosing.top()->blktype() == ASTBlock::BLK_ELSE &&
+               !enclosing.top()->is_value_alternate() && enclosing.top()->end() == target)
+            enclosing.pop();
         const auto guard = enclosing.top();
         if (!container || !container->hasExcept() || container->hasFinally() ||
             !is_conditional_suite(guard) || guard->end() != pos)
@@ -1106,7 +1110,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         blocks.pop();
         stack = stack_hist.top();
         stack_hist.pop();
-        curblock = guard;
+        curblock = owner;
         curblock->append(container.cast<ASTNode>());
     };
     while (!source.atEof()) {
