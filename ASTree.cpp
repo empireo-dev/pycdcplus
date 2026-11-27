@@ -2711,6 +2711,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             branch->end() == pos && (branch->size() != 0 || child_alternates) &&
                             enclosing.size() > 1 && same_depth && stack_hist.size() > child_alternates) {
                             enclosing.pop();
+                            const auto owner = enclosing.top();
+                            int suite_limit = code->code()->length();
+                            while (enclosing.size() > 1 &&
+                                   (is_conditional_suite(enclosing.top()) ||
+                                    enclosing.top()->blktype() == ASTBlock::BLK_ELSE)) {
+                                const auto suite = enclosing.top();
+                                if (suite->is_value_alternate() || suite->end() == pos ||
+                                    (suite->end() > 0 && suite->end() < pos && suite->end() != offs))
+                                    break;
+                                if (suite->end() > pos)
+                                    suite_limit = std::min(suite_limit, suite->end());
+                                enclosing.pop();
+                            }
                             const auto loop = enclosing.top();
                             if (const auto join = loop_tail_join(*code, mod, loop, offs, pos)) {
                                 // An inner alternate and the enclosing true
@@ -2725,8 +2738,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 }
                                 blocks.pop();
                                 stack = stack_hist.top();
-                                loop->append(branch.cast<ASTNode>());
-                                curblock = new ASTBlock(ASTBlock::BLK_ELSE, *join);
+                                owner->append(branch.cast<ASTNode>());
+                                curblock = new ASTBlock(ASTBlock::BLK_ELSE, std::min(suite_limit, *join));
                                 curblock->init(ASTCondBlock::PRE_POPPED);
                                 blocks.push(curblock);
                                 break;
