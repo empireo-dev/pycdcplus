@@ -4953,6 +4953,13 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 pyc_output << ')';
                 break;
             }
+            // A bare return loads the None constant. Python 2.7 compiles
+            // an explicit return None as a lookup of the name.
+            if (!inLambda && mod->verCompare(2, 7) == 0 &&
+                ret->rettype() == ASTReturn::RETURN && value == nullptr) {
+                pyc_output << "return";
+                break;
+            }
             if (!inLambda) {
                 switch (ret->rettype()) {
                 case ASTReturn::RETURN:
