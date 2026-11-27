@@ -4299,6 +4299,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     nxscriptpp_checked_block_pop(blocks);
                     curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(with.cast<ASTNode>());
+                    if (mod->verCompare(2, 7) == 0 && !source.atEof()) {
+                        auto probe = source;
+                        int after = pos, next, unused;
+                        bc_next(probe, mod, next, unused, after);
+                        if (next == Pyc::END_FINALLY) {
+                            // This marker belongs to WITH_CLEANUP. The
+                            // enclosing try/except is still open.
+                            source = probe;
+                            pos = after;
+                        }
+                    }
                 }
                 else {
                     fprintf(stderr, "Something TERRIBLE happened! No matching with block found for WITH_CLEANUP at %d\n", curpos);
