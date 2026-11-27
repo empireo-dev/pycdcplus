@@ -4783,7 +4783,9 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
         {
             PycRef<ASTExec> exec = node.cast<ASTExec>();
             pyc_output << "exec ";
-            print_src(exec->statement(), mod, pyc_output);
+            // Python 2's exec grammar takes an expr here. Tests must be
+            // grouped so a membership operator cannot start the namespace clause.
+            print_primary(exec->statement(), mod, pyc_output);
 
             if (exec->globals() != NULL || exec->locals() != NULL) {
                 pyc_output << " in ";
