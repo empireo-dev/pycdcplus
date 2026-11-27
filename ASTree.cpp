@@ -357,6 +357,30 @@ static bool has_value_alternate(PycBuffer source, PycModule* mod, int pos, int a
     return false;
 }
 
+static bool read_ternary_value(PycBuffer& source, PycModule* mod, int& pos, int alternate)
+{
+    if (alternate <= pos)
+        return false;
+    int depth = 0;
+    for (int i = 0; i < 16 && pos < alternate && !source.atEof(); ++i) {
+        int op, arg;
+        bc_next(source, mod, op, arg, pos);
+        if (op == Pyc::JUMP_FORWARD_A && pos == alternate && arg > 0 && depth == 1) {
+            const auto join = int64_t(pos) + arg;
+            depth = 0;
+            for (int j = 0; j < 16 && pos < join && !source.atEof(); ++j) {
+                bc_next(source, mod, op, arg, pos);
+                if (!scan_value_opcode(op, arg, depth))
+                    return false;
+            }
+            return pos == join && depth == 1;
+        }
+        if (!scan_value_opcode(op, arg, depth))
+            break;
+    }
+    return false;
+}
+
 static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTerm& term)
 {
     term.start = pos;
@@ -395,6 +419,13 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
         }
         case Pyc::POP_JUMP_IF_FALSE_A:
         case Pyc::POP_JUMP_IF_TRUE_A:
+            // A value nested in a longer comparison has its own test.
+            // Both value arms replace the condition with one operand.
+            if (operands > 1 && comparison_cleanup < 0) {
+                if (!read_ternary_value(source, mod, pos, arg))
+                    return false;
+                break;
+            }
             term.end = pos;
             term.taken = arg;
             term.taken_when_true = opcode == Pyc::POP_JUMP_IF_TRUE_A;
@@ -2460,7 +2491,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit, blocks,
                             in_comprehension);
                     }
-                    if (tested_condition) {
+                    if (tested_condition &&
+                        tested_condition->terms[tested_condition->values.size()].end <= pos) {
                         if (tested_condition->terms[tested_condition->values.size()].end != pos || stack.empty())
                             throw std::runtime_error("unexpected tested condition operand");
                         tested_condition->values.push_back(StackPopTop(stack));
