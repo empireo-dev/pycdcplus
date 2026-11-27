@@ -605,6 +605,30 @@ static std::optional<int> forward_destination(const PycCode& code, PycModule* mo
     return {};
 }
 
+static bool threads_to_loop_head(const PycCode& code, PycModule* mod, int offset, int head)
+{
+    const auto bytes = code.code();
+    for (unsigned hops = 0; hops < 8; ++hops) {
+        if (offset == head)
+            return true;
+        if (offset < 0 || offset > bytes->length() - 3)
+            return false;
+        const int first = Pyc::ByteToOpcode(2, 7, static_cast<unsigned char>(bytes->value()[offset]));
+        if (first != Pyc::JUMP_ABSOLUTE_A && first != Pyc::JUMP_FORWARD_A)
+            return false;
+        PycBuffer probe(bytes->value() + offset, 3);
+        int at = offset, op, arg;
+        bc_next(probe, mod, op, arg, at);
+        const auto next = op == Pyc::JUMP_FORWARD_A ? int64_t(at) + arg : arg;
+        if (next == head)
+            return true;
+        if (next <= offset || next >= bytes->length())
+            return false;
+        offset = static_cast<int>(next);
+    }
+    return false;
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool hidden_comprehension = false,
@@ -2724,20 +2748,28 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (offs < pos) {
-                    if (mod->verCompare(2, 7) == 0 && curblock->end() == pos && !stack_hist.empty() &&
-                        blocks.size() > 1 && line_start_at(curpos) != curpos) {
+                    if (mod->verCompare(2, 7) == 0 && !stack_hist.empty() && blocks.size() > 1 &&
+                        (curblock->end() >= pos || curblock->end() == offs) && line_start_at(curpos) != curpos) {
                         auto enclosing = blocks;
                         const bool same_depth = stack.get_size() == stack_hist.top().get_size();
-                        std::size_t child_alternates = 0;
-                        while (enclosing.size() > 2 && enclosing.top()->blktype() == ASTBlock::BLK_ELSE &&
-                               enclosing.top()->end() == pos && !enclosing.top()->is_value_alternate()) {
+                        std::size_t children = 0;
+                        while (enclosing.size() > 2) {
+                            const auto child = enclosing.top();
+                            const auto end = child->end();
+                            if (child->is_value_alternate())
+                                break;
+                            const bool finishes_alternate = child->blktype() == ASTBlock::BLK_ELSE && end == pos;
+                            const bool threaded = (is_conditional_suite(child) || child->blktype() == ASTBlock::BLK_ELSE) &&
+                                (end == offs || (end > pos && threads_to_loop_head(*code, mod, end, offs)));
+                            if (!finishes_alternate && !threaded)
+                                break;
                             enclosing.pop();
-                            ++child_alternates;
+                            ++children;
                         }
                         const auto branch = enclosing.top();
                         if (mod->prefer_structured_branch() && is_conditional_suite(branch) &&
-                            branch->end() == pos && (branch->size() != 0 || child_alternates) &&
-                            enclosing.size() > 1 && same_depth && stack_hist.size() > child_alternates) {
+                            branch->end() == pos && (branch->size() != 0 || children) &&
+                            enclosing.size() > 1 && same_depth && stack_hist.size() > children) {
                             enclosing.pop();
                             const auto owner = enclosing.top();
                             int suite_limit = code->code()->length();
@@ -2756,7 +2788,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             if (const auto join = loop_tail_join(*code, mod, loop, offs, pos)) {
                                 // An inner alternate and the enclosing true
                                 // suite can share this threaded separator.
-                                for (; child_alternates > 0; --child_alternates) {
+                                for (; children > 0; --children) {
                                     const auto alternate = curblock;
                                     blocks.pop();
                                     curblock = blocks.top();
