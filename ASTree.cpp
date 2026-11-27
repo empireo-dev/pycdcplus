@@ -5047,6 +5047,14 @@ static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ost
 
     const auto binary = value.type() == ASTNode::NODE_BINARY ? value.cast<ASTBinary>() : nullptr;
     const bool group = binary && (binary->op() == ASTBinary::BIN_LOG_AND || binary->op() == ASTBinary::BIN_LOG_OR);
+    const auto unary = value.try_cast<ASTUnary>();
+    if (mod->verCompare(2, 7) == 0 && (group || (unary && unary->op() == ASTUnary::UN_NOT)) &&
+        mod->distribute_test()) {
+        // In a consuming test the distributed form can preserve the
+        // bytecode's direct branches in place of a retained Boolean operand.
+        print_src(negate_test(value), mod, pyc_output);
+        return;
+    }
     pyc_output << (group ? "not (" : "not ");
     print_src(value, mod, pyc_output);
     if (group)

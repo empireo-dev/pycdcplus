@@ -97,6 +97,13 @@ public:
         return _preserve_optimizer_gaps;
     }
 
+    void prefer_distributed_tests() { _distribute_tests = true; }
+    bool has_distributed_test() const { return _distributed_test_seen; }
+    bool distribute_test() {
+        _distributed_test_seen = true;
+        return _distribute_tests;
+    }
+
     static bool isSupportedVersion(int major, int minor);
 
 private:
@@ -109,6 +116,8 @@ private:
     bool m_branch_alternative = false;
     bool _preserve_optimizer_gaps = false;
     bool _optimizer_gap_seen = false;
+    bool _distribute_tests = false;
+    bool _distributed_test_seen = false;
 
     PycRef<PycCode> m_code;
     std::vector<PycRef<PycString>> m_interns;
