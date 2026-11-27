@@ -2045,7 +2045,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     PycBuffer target(code->code()->value() + operand, code->code()->length() - operand);
                     int target_op, target_arg, target_pos = operand;
                     bc_next(target, mod, target_op, target_arg, target_pos);
-                    if (target_op != Pyc::ROT_TWO) {
+                    bool comparison_cleanup = false;
+                    if (target_op == Pyc::ROT_TWO && !target.atEof()) {
+                        bc_next(target, mod, target_op, target_arg, target_pos);
+                        comparison_cleanup = target_op == Pyc::POP_TOP;
+                    }
+                    if (!comparison_cleanup) {
                         if (stack.empty())
                             throw std::runtime_error("missing value condition operand");
                         auto left = StackPopTop(stack);
