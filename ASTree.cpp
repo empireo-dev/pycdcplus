@@ -675,8 +675,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     if (!hidden_comprehension)
         read_tuple_parameters(code, mod, source, pos);
     const auto close_threaded_suites = [&](int join_target) {
-        if (mod->verCompare(2, 7) != 0 || join_target <= pos || !is_conditional_suite(curblock) ||
-            curblock->end() == pos || curblock->size() == 0 || blocks.size() <= 2)
+        const auto is_statement_suite = [&](const PycRef<ASTBlock>& suite) {
+            return is_conditional_suite(suite) ||
+                (suite->blktype() == ASTBlock::BLK_ELSE && !suite->is_value_alternate());
+        };
+        if (mod->verCompare(2, 7) != 0 || join_target <= pos || !is_statement_suite(curblock) ||
+            curblock->end() == pos || blocks.size() <= 2 || stack_hist.empty() ||
+            stack.get_size() != stack_hist.top().get_size())
             return;
 
         // Threaded tests inside one arm can jump directly to the enclosing
@@ -684,7 +689,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         auto enclosing = blocks;
         const auto join = forward_destination(*code, mod, join_target);
         unsigned closed = 0;
-        while (join && enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
+        while (join && enclosing.size() > 1 && is_statement_suite(enclosing.top()) &&
                enclosing.top()->end() != pos &&
                forward_destination(*code, mod, enclosing.top()->end()) == join) {
             enclosing.pop();
@@ -700,7 +705,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             curblock = blocks.top();
             stack = stack_hist.top();
             stack_hist.pop();
-            curblock->append(branch.cast<ASTNode>());
+            if (branch->blktype() != ASTBlock::BLK_ELSE || branch->size() != 0)
+                curblock->append(branch.cast<ASTNode>());
         }
     };
     int unpack = 0;
