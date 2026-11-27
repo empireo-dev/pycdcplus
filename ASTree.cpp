@@ -588,6 +588,9 @@ static std::optional<int> unconditional_loop_end(const PycCode& code, PycModule*
             alternate > bytes->length() || !final_backedge(alternate - 3))
             return {};
         end = alternate - 3;
+        const auto first = Pyc::ByteToOpcode(2, 7, static_cast<unsigned char>(bytes->value()[end]));
+        if (first != Pyc::JUMP_FORWARD_A && first != Pyc::JUMP_ABSOLUTE_A)
+            return {};
         PycBuffer separator(bytes->value() + end, 3);
         int at = end, op, arg;
         bc_next(separator, mod, op, arg, at);
