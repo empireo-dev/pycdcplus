@@ -2280,7 +2280,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     if (mod->majorVer() == 2 && mod->minorVer() == 7)
                         ifblk->set_join(join);
                 } else if (curblock->size() == 0 && !curblock->inited()
-                           && curblock->blktype() == ASTBlock::BLK_WHILE) {
+                           && curblock->blktype() == ASTBlock::BLK_WHILE &&
+                           !(mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED &&
+                             offs > pos && offs < curblock->end() &&
+                             has_value_alternate(source, mod, pos, offs, curblock->end()))) {
+                    // SETUP_LOOP also covers evaluation of the iterable or a
+                    // conditional value used as the loop test.
                     /* The condition for a while loop */
                     PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
                     nxscriptpp_checked_block_pop(blocks);
