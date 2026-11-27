@@ -979,7 +979,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         return Pyc::ByteToOpcode(2, 7, entry[0]) == Pyc::POP_TOP &&
             entry[0] == entry[1] && entry[1] == entry[2];
     };
-    const auto open_bare_handler = [&] {
+    const auto begins_handler = [&](int offset) {
+        if (mod->verCompare(2, 7) != 0 || offset < 0 || offset >= code->code()->length())
+            return false;
+        const auto byte = static_cast<unsigned char>(code->code()->value()[offset]);
+        // A typed mismatch edge reaches either another exception match,
+        // a bare match, or END_FINALLY.
+        return Pyc::ByteToOpcode(2, 7, byte) == Pyc::DUP_TOP || begins_bare_handler(offset);
+    };
+    const auto ends_handlers = [&](int offset) {
+        return mod->verCompare(2, 7) == 0 && offset >= 0 && offset < code->code()->length() &&
+            Pyc::ByteToOpcode(2, 7, static_cast<unsigned char>(code->code()->value()[offset])) == Pyc::END_FINALLY;
+    };
+    const auto open_handler = [&] {
         stack_hist.push(stack);
         curblock = new ASTCondBlock(ASTBlock::BLK_EXCEPT, 0, nullptr);
         curblock->init();
@@ -1054,7 +1066,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
         if (curblock->blktype() == ASTBlock::BLK_EXCEPT
                 && curblock->end() == pos
-                && blocks.size() > 1) {
+                && blocks.size() > 1 && !ends_handlers(pos)) {
             PycRef<ASTBlock> prev = curblock;
             nxscriptpp_checked_block_pop(blocks);
             curblock = nxscriptpp_checked_block_top(blocks);
@@ -1070,8 +1082,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             }
 
             const auto previous = prev.cast<ASTCondBlock>();
-            if (loop_handler && previous->cond() && begins_bare_handler(pos)) {
-                open_bare_handler();
+            if (loop_handler && previous->cond() && begins_handler(pos)) {
+                open_handler();
             } else if (loop_handler && loop_handler->get_shared_exit() >= 0 && !source.atEof()) {
                 auto probe = source;
                 int after = pos, next, arg;
@@ -1093,13 +1105,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         }
 
         if (curblock->blktype() == ASTBlock::BLK_CONTAINER && curblock->size() != 0 &&
-            begins_bare_handler(pos)) {
+            begins_handler(pos)) {
             // A return or raise already closed the typed handler, but
-            // its unmatched exception edge starts a bare clause here.
+            // its unmatched exception edge starts another clause here.
             const auto previous = curblock->nodes().back().try_cast<ASTCondBlock>();
             if (previous && previous->blktype() == ASTBlock::BLK_EXCEPT &&
                 previous->cond() && previous->end() == pos)
-                open_bare_handler();
+                open_handler();
         }
 
         curpos = pos;
@@ -2534,10 +2546,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         curblock = nxscriptpp_checked_block_top(blocks);
 
                         const auto container = curblock.try_cast<ASTContainerBlock>();
-                        // Preserve the mismatch edge when it opens a bare
-                        // clause. The provisional end is the success join.
+                        // The provisional end is the success join. The
+                        // mismatch edge delimits this clause.
                         if ((!container || container->get_shared_exit() < 0) &&
-                            !begins_bare_handler(offs))
+                            !begins_handler(offs) && !ends_handlers(offs))
                             except_end = placeholder_end;
                         stack_hist.pop();
                     }
@@ -2881,6 +2893,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (offs < pos) {
+                    if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT &&
+                        curblock->end() == pos && line_start_at(curpos) != curpos &&
+                        curblock->size() > 0 && curblock->nodes().back().type() == ASTNode::NODE_KEYWORD &&
+                        curblock->nodes().back().cast<ASTKeyword>()->key() == ASTKeyword::KW_CONTINUE) {
+                        // The compiler appended a handler exit behind an
+                        // explicit continue and threaded it to the same loop.
+                        break;
+                    }
                     if (mod->verCompare(2, 7) == 0 && !stack_hist.empty() && blocks.size() > 1 &&
                         (curblock->end() >= pos || curblock->end() == offs) && line_start_at(curpos) != curpos) {
                         auto enclosing = blocks;
@@ -4028,6 +4048,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                 }
                 curblock->append(new ASTRaise(paramList));
+
+                if (curblock->blktype() == ASTBlock::BLK_EXCEPT && curblock->end() > pos &&
+                    (begins_handler(curblock->end()) || ends_handlers(curblock->end())) && !source.atEof()) {
+                    const auto next = Pyc::ByteToOpcode(2, 7,
+                        static_cast<unsigned char>(code->code()->value()[pos]));
+                    if (next != Pyc::JUMP_ABSOLUTE_A && next != Pyc::JUMP_FORWARD_A &&
+                        is_unentered_region(*code, mod, pos, curblock->end()))
+                        break;
+                }
 
                 if ((curblock->blktype() == ASTBlock::BLK_IF
                         || curblock->blktype() == ASTBlock::BLK_ELSE
