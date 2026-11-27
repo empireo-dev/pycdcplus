@@ -2603,7 +2603,25 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             break;
                         }
                     }
-                    if (alternate - body >= 3 && alternate < curblock->end() &&
+                    if (opcode == Pyc::POP_JUMP_IF_FALSE_A &&
+                        operand <= code->code()->length() - 6) {
+                        // An assertion at the start of an else is a
+                        // statement in that suite. Its failure is not an elif.
+                        auto test = source;
+                        int at = pos;
+                        TestedTerm last{};
+                        if (read_next_test(test, mod, at, last) && at == operand && last.taken_when_true &&
+                            last.taken == operand + 6 && last.taken < curblock->end()) {
+                            int op, arg;
+                            bc_next(test, mod, op, arg, at);
+                            if (op == Pyc::LOAD_GLOBAL_A && code->getName(arg)->isEqual("AssertionError")) {
+                                bc_next(test, mod, op, arg, at);
+                                if (op == Pyc::RAISE_VARARGS_A && arg == 1 && at == last.taken)
+                                    starts_elif = false;
+                            }
+                        }
+                    }
+                    if (starts_elif && alternate - body >= 3 && alternate < curblock->end() &&
                         alternate <= code->code()->length()) {
                         const auto* suffix = reinterpret_cast<const unsigned char*>(code->code()->value() + alternate - 3);
                         const int op = Pyc::ByteToOpcode(2, 7, suffix[0]);
