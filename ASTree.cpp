@@ -3243,6 +3243,18 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (offs < pos) {
+                    const auto finish_unconditional_loop = [&] {
+                        if (mod->verCompare(2, 7) != 0 || curblock->blktype() != ASTBlock::BLK_WHILE ||
+                            curblock->end() != pos)
+                            return false;
+                        const auto loop = curblock.cast<ASTCondBlock>();
+                        if (!loop->is_unconditional_loop() || loop->get_loop_start() != offs)
+                            return false;
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
+                        curblock->append(loop.cast<ASTNode>());
+                        return true;
+                    };
                     if (mod->verCompare(2, 7) == 0 && curblock->end() == offs &&
                         line_start_at(curpos) != curpos && line_start_at(pos) == pos && !source.atEof()) {
                         auto following = source;
@@ -3473,15 +3485,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
                         blocks.push(branch);
                     }
-                    if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_WHILE &&
-                        curblock->end() == pos && curblock.cast<ASTCondBlock>()->is_unconditional_loop() &&
-                        curblock.cast<ASTCondBlock>()->get_loop_start() == offs) {
-                        const auto loop = curblock;
-                        nxscriptpp_checked_block_pop(blocks);
-                        curblock = nxscriptpp_checked_block_top(blocks);
-                        curblock->append(loop.cast<ASTNode>());
+                    if (finish_unconditional_loop())
                         break;
-                    }
                     if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_WHILE &&
                         curblock.cast<ASTCondBlock>()->get_loop_start() == offs && !source.atEof()) {
                         auto probe = source;
@@ -3569,6 +3574,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         curblock = nxscriptpp_checked_block_top(blocks);
                         if (shared_continue)
                             curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                        // This backedge can end the last alternate and the
+                        // constant-true loop that owns it.
+                        if (finish_unconditional_loop())
+                            break;
 
                         if (curblock->blktype() == ASTBlock::BLK_CONTAINER
                                 && !curblock.cast<ASTContainerBlock>()->hasFinally()) {
