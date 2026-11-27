@@ -6005,13 +6005,13 @@ static PycRef<ASTNode> distribute_condition(const PycRef<ASTNode>& value, bool n
     return value;
 }
 
-static PycRef<ASTNode> collapse_negated_name_tests(const PycRef<ASTNode>& value, unsigned depth = 0)
+static PycRef<ASTNode> collapse_negated_tests(const PycRef<ASTNode>& value, unsigned depth = 0)
 {
     if (depth == 64)
         return value;
     if (const auto binary = logical_binary(value)) {
-        auto left = collapse_negated_name_tests(binary->left(), depth + 1);
-        auto right = collapse_negated_name_tests(binary->right(), depth + 1);
+        auto left = collapse_negated_tests(binary->left(), depth + 1);
+        auto right = collapse_negated_tests(binary->right(), depth + 1);
         if (left.isIdent(binary->left()) && right.isIdent(binary->right()))
             return value;
         return new ASTBinary(std::move(left), std::move(right), binary->op());
@@ -6024,11 +6024,18 @@ static PycRef<ASTNode> collapse_negated_name_tests(const PycRef<ASTNode>& value,
         return value;
     const auto left = joined->left().try_cast<ASTUnary>();
     const auto right = joined->right().try_cast<ASTUnary>();
-    if (!left || !right || left->op() != ASTUnary::UN_NOT || right->op() != ASTUnary::UN_NOT ||
-        left->operand().type() != ASTNode::NODE_NAME || right->operand().type() != ASTNode::NODE_NAME)
+    if (!left || !right || left->op() != ASTUnary::UN_NOT || right->op() != ASTUnary::UN_NOT)
+        return value;
+    const auto lhs = left->operand(), rhs = right->operand();
+    const auto negation = [](const PycRef<ASTNode>& node) {
+        const auto unary = node.try_cast<ASTUnary>();
+        return unary && unary->op() == ASTUnary::UN_NOT;
+    };
+    if (!(lhs.type() == ASTNode::NODE_NAME && rhs.type() == ASTNode::NODE_NAME) &&
+        !(negation(lhs) && negation(rhs)))
         return value;
     const auto op = joined->op() == ASTBinary::BIN_LOG_OR ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR;
-    return new ASTBinary(left->operand(), right->operand(), op);
+    return new ASTBinary(lhs, rhs, op);
 }
 
 static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ostream& pyc_output)
@@ -6037,9 +6044,9 @@ static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ost
     if (mod->verCompare(2, 7) == 0 && has_distributable_test(value, branch.negative()) &&
         mod->distribute_test()) {
         // Preserve explicit negations on the other arms of the predicate.
-        // A pair of doubly negated name tests can use plain branch jumps.
+        // A negation around a value expression must still consume that value.
         if (!branch.negative()) {
-            const auto collapsed = collapse_negated_name_tests(value);
+            const auto collapsed = collapse_negated_tests(value);
             if (!collapsed.isIdent(value)) {
                 print_src(collapsed, mod, pyc_output);
                 return;
