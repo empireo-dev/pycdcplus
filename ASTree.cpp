@@ -2698,11 +2698,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
 
+                const bool value_arm = mod->verCompare(2, 7) == 0 && offs > pos &&
+                    curblock->blktype() == ASTBlock::BLK_IF && curblock->end() == pos &&
+                    curblock->inited() == ASTCondBlock::PRE_POPPED && curblock->size() == 0 &&
+                    !stack_hist.empty() && stack.get_size() == stack_hist.top().get_size() + 1;
                 if (!stack_hist.empty()) {
-                    const bool value_arm = mod->verCompare(2, 7) == 0 && offs > pos &&
-                        curblock->blktype() == ASTBlock::BLK_IF && curblock->end() == pos &&
-                        curblock->inited() == ASTCondBlock::PRE_POPPED && curblock->size() == 0 &&
-                        stack.get_size() == stack_hist.top().get_size() + 1;
                     if (!value_arm)
                         stack = stack_hist.top();
                     stack_hist.pop();
@@ -2724,7 +2724,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         if (push) {
                             stack_hist.push(stack);
                         }
-                        PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE, nxscriptpp_checked_block_top(blocks)->end());
+                        const int parent_end = nxscriptpp_checked_block_top(blocks)->end();
+                        const bool own_join = mod->verCompare(2, 7) == 0 && prev->end() == pos &&
+                            offs > pos && offs <= code->code()->length() &&
+                            (parent_end == 0 || offs <= parent_end);
+                        PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE,
+                            own_join && mod->prefer_structured_branch() ? offs : parent_end);
+                        if (value_arm && own_join)
+                            next->mark_value_alternate();
                         if (prev->inited() == ASTCondBlock::PRE_POPPED) {
                             next->init(ASTCondBlock::PRE_POPPED);
                         }
