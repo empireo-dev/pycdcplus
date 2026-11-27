@@ -521,6 +521,35 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     };
     if (!hidden_comprehension)
         read_tuple_parameters(code, mod, source, pos);
+    const auto close_threaded_suites = [&](int join_target) {
+        if (mod->verCompare(2, 7) != 0 || join_target <= pos || !is_conditional_suite(curblock) ||
+            curblock->end() == pos || curblock->size() == 0 || blocks.size() <= 2)
+            return;
+
+        // Threaded tests inside one arm can jump directly to the enclosing
+        // join. Its own delimiter precedes the alternate's first instruction.
+        auto enclosing = blocks;
+        const auto join = forward_destination(*code, mod, join_target);
+        unsigned closed = 0;
+        while (join && enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
+               enclosing.top()->end() != pos &&
+               forward_destination(*code, mod, enclosing.top()->end()) == join) {
+            enclosing.pop();
+            ++closed;
+        }
+        if (!closed || enclosing.size() <= 1 || !is_conditional_suite(enclosing.top()) ||
+            enclosing.top()->end() != pos || stack_hist.size() <= closed)
+            return;
+
+        for (unsigned i = 0; i < closed; ++i) {
+            const auto branch = curblock;
+            blocks.pop();
+            curblock = blocks.top();
+            stack = stack_hist.top();
+            stack_hist.pop();
+            curblock->append(branch.cast<ASTNode>());
+        }
+    };
     int unpack = 0;
     std::vector<int> unpack_parents;
     bool else_pop = false;
@@ -2440,32 +2469,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(3, 10) >= 0)
                     offs *= sizeof(uint16_t); // // BPO-27129 
 
-                if (mod->verCompare(2, 7) == 0 && offs > pos && is_conditional_suite(curblock) &&
-                    curblock->end() != pos && curblock->size() != 0 && blocks.size() > 2) {
-                    // Threaded tests inside one arm can jump directly to the
-                    // enclosing join. Attribute this delimiter to the suite
-                    // whose alternate starts at the instruction after it.
-                    auto enclosing = blocks;
-                    const auto join = forward_destination(*code, mod, offs);
-                    unsigned closed = 0;
-                    while (join && enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
-                           enclosing.top()->end() != pos &&
-                           forward_destination(*code, mod, enclosing.top()->end()) == join) {
-                        enclosing.pop();
-                        ++closed;
-                    }
-                    if (closed && enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
-                        enclosing.top()->end() == pos && stack_hist.size() > closed) {
-                        for (unsigned i = 0; i < closed; ++i) {
-                            const auto branch = curblock;
-                            blocks.pop();
-                            curblock = blocks.top();
-                            stack = stack_hist.top();
-                            stack_hist.pop();
-                            curblock->append(branch.cast<ASTNode>());
-                        }
-                    }
-                }
+                close_threaded_suites(offs);
 
                 const auto block_type = curblock->blktype();
                 const bool empty_alternate = block_type == ASTBlock::BLK_ELSE &&
@@ -2749,6 +2753,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::JUMP_FORWARD_A:
         case Pyc::INSTRUMENTED_JUMP_FORWARD_A:
             {
+                if (mod->verCompare(2, 7) == 0 && operand <= code->code()->length() - pos)
+                    close_threaded_suites(pos + operand);
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_MAIN) {
                     if (operand == 0)
                         break;
