@@ -5921,11 +5921,46 @@ static PycRef<ASTNode> distribute_condition(const PycRef<ASTNode>& value, bool n
     return value;
 }
 
+static PycRef<ASTNode> collapse_negated_name_tests(const PycRef<ASTNode>& value, unsigned depth = 0)
+{
+    if (depth == 64)
+        return value;
+    if (const auto binary = logical_binary(value)) {
+        auto left = collapse_negated_name_tests(binary->left(), depth + 1);
+        auto right = collapse_negated_name_tests(binary->right(), depth + 1);
+        if (left.isIdent(binary->left()) && right.isIdent(binary->right()))
+            return value;
+        return new ASTBinary(std::move(left), std::move(right), binary->op());
+    }
+    const auto negated = value.try_cast<ASTUnary>();
+    if (!negated || negated->op() != ASTUnary::UN_NOT)
+        return value;
+    const auto joined = logical_binary(negated->operand());
+    if (!joined)
+        return value;
+    const auto left = joined->left().try_cast<ASTUnary>();
+    const auto right = joined->right().try_cast<ASTUnary>();
+    if (!left || !right || left->op() != ASTUnary::UN_NOT || right->op() != ASTUnary::UN_NOT ||
+        left->operand().type() != ASTNode::NODE_NAME || right->operand().type() != ASTNode::NODE_NAME)
+        return value;
+    const auto op = joined->op() == ASTBinary::BIN_LOG_OR ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR;
+    return new ASTBinary(left->operand(), right->operand(), op);
+}
+
 static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ostream& pyc_output)
 {
     const auto value = branch.cond();
     if (mod->verCompare(2, 7) == 0 && has_distributable_test(value, branch.negative()) &&
         mod->distribute_test()) {
+        // Preserve explicit negations on the other arms of the predicate.
+        // A pair of doubly negated name tests can use plain branch jumps.
+        if (!branch.negative()) {
+            const auto collapsed = collapse_negated_name_tests(value);
+            if (!collapsed.isIdent(value)) {
+                print_src(collapsed, mod, pyc_output);
+                return;
+            }
+        }
         print_src(distribute_condition(value, branch.negative()), mod, pyc_output);
         return;
     }
