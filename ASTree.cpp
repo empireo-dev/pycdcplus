@@ -804,6 +804,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     int unpack = 0;
     bool unoptimized_integer_operation = false;
     std::vector<int> unpack_parents;
+    const PycModule::ScopeLayout scoped_layout(*mod, *code);
     bool else_pop = false;
     bool need_try = false;
     bool variable_annotations = false;
@@ -6186,6 +6187,7 @@ static std::unordered_set<PycCode *> code_seen;
 
 void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
 {
+    const PycModule::ScopeLayout scoped_layout(*mod, *code);
     if (code_seen.find((PycCode *)code) != code_seen.end()) {
         fputs("WARNING: Circular reference detected\n", stderr);
         return;

@@ -2,6 +2,7 @@
 #define _PYC_MODULE_H
 
 #include "pyc_code.h"
+#include <string_view>
 #include <vector>
 
 class PycData;
@@ -44,6 +45,44 @@ enum PycMagic {
 
 class PycModule {
 public:
+    enum LayoutFlag : unsigned {
+        fold_branches = 1,
+        optimizer_gaps = 2,
+        distribute_tests = 4,
+    };
+    struct LayoutPreference {
+        int first_line;
+        std::string_view name;
+        unsigned flags;
+    };
+    void set_scope_layouts(const LayoutPreference* preferences, std::size_t size)
+    {
+        _scope_layouts = preferences;
+        _scope_layout_count = size;
+    }
+    class ScopeLayout {
+    public:
+        ScopeLayout(PycModule& module, const PycCode& code)
+            : _module(module), _previous(module._current_layout)
+        {
+            module._current_layout = nullptr;
+            for (std::size_t i = 0; i < module._scope_layout_count; ++i) {
+                const auto& preference = module._scope_layouts[i];
+                if (preference.first_line == code.firstLine() && preference.name == code.name()->strValue()) {
+                    module._current_layout = &preference;
+                    break;
+                }
+            }
+        }
+        ~ScopeLayout() { _module._current_layout = _previous; }
+        ScopeLayout(const ScopeLayout&) = delete;
+        ScopeLayout& operator=(const ScopeLayout&) = delete;
+
+    private:
+        PycModule& _module;
+        const LayoutPreference* _previous;
+    };
+
     PycModule() : m_maj(-1), m_min(-1), m_unicode(false) { }
 
     void loadFromFile(const char* filename);
@@ -87,27 +126,31 @@ public:
     bool has_branch_alternative() const { return m_branch_alternative; }
     bool prefer_structured_branch() {
         m_branch_alternative = true;
-        return !m_fold_branches;
+        return !use_layout(fold_branches, m_fold_branches);
     }
 
     void prefer_optimizer_gaps() { _preserve_optimizer_gaps = true; }
     bool has_optimizer_gap() const { return _optimizer_gap_seen; }
     bool preserve_optimizer_gap() {
         _optimizer_gap_seen = true;
-        return _preserve_optimizer_gaps;
+        return use_layout(optimizer_gaps, _preserve_optimizer_gaps);
     }
 
     void prefer_distributed_tests() { _distribute_tests = true; }
     bool has_distributed_test() const { return _distributed_test_seen; }
     bool distribute_test() {
         _distributed_test_seen = true;
-        return _distribute_tests;
+        return use_layout(distribute_tests, _distribute_tests);
     }
 
     static bool isSupportedVersion(int major, int minor);
 
 private:
     void setVersion(unsigned int magic);
+    bool use_layout(LayoutFlag flag, bool fallback) const
+    {
+        return _current_layout ? (_current_layout->flags & flag) != 0 : fallback;
+    }
 
 private:
     int m_maj, m_min;
@@ -118,6 +161,9 @@ private:
     bool _optimizer_gap_seen = false;
     bool _distribute_tests = false;
     bool _distributed_test_seen = false;
+    const LayoutPreference* _scope_layouts = nullptr;
+    std::size_t _scope_layout_count = 0;
+    const LayoutPreference* _current_layout = nullptr;
 
     PycRef<PycCode> m_code;
     std::vector<PycRef<PycString>> m_interns;
