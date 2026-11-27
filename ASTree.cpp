@@ -4290,7 +4290,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     auto probe = source;
                     int after = pos, next, arg;
                     bc_next(probe, mod, next, arg, after);
-                    if (next == Pyc::POP_TOP) {
+                    // A POP_TOP shared by a short-circuit expression discards
+                    // the expression's result, including the value sent into yield.
+                    const bool joins_value = !value_conditions.empty() && value_conditions.back().end == pos;
+                    if (next == Pyc::POP_TOP && !joins_value) {
                         curblock->append(new ASTReturn(value, ASTReturn::YIELD));
                         source = probe;
                         pos = after;
