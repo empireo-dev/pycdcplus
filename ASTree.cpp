@@ -1027,7 +1027,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     };
     const auto finish_try_else_in_guard = [&](int64_t target) {
         if (mod->verCompare(2, 7) != 0 || curblock->blktype() != ASTBlock::BLK_ELSE ||
-            curblock->is_value_alternate() || target != curblock->end() || target <= pos ||
+            curblock->is_value_alternate() || target <= pos || target > code->code()->length() ||
             blocks.size() < 4 || stack_hist.size() < 2)
             return;
         auto enclosing = blocks;
@@ -1038,6 +1038,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         if (!container || !container->hasExcept() || container->hasFinally() ||
             !is_conditional_suite(guard) || guard->end() != pos)
             return;
+
+        if (target != curblock->end()) {
+            // The exception handler may exit through a jump over END_FINALLY.
+            const auto handler_exit = forward_destination(*code, mod, curblock->end());
+            if (!handler_exit || handler_exit != forward_destination(*code, mod, static_cast<int>(target)))
+                return;
+        }
 
         // The try's else ends at the separator of the outer if.
         // Attach the try first so the jump can open the outer alternate.
