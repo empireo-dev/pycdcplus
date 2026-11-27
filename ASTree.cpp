@@ -4403,6 +4403,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                 }
 
+                if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
+                    curblock->end() < curpos && !source.atEof()) {
+                    auto probe = source;
+                    int next, arg, after = pos;
+                    bc_next(probe, mod, next, arg, after);
+                    if (next == Pyc::BREAK_LOOP && !probe.atEof()) {
+                        bc_next(probe, mod, next, arg, after);
+                        if (next == Pyc::JUMP_ABSOLUTE_A && arg == curblock->end() &&
+                            !probe.atEof() && is_unentered_region(*code, mod, pos, after)) {
+                            // The break is dead code in a guard whose false path
+                            // already returns to the loop head.
+                            break;
+                        }
+                    }
+                }
+
                 bool terminal_elif_before_parent_jump = false;
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELIF &&
                     curblock->end() > pos && blocks.size() > 2 && !source.atEof()) {
