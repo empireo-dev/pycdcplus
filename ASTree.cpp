@@ -3033,6 +3033,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             }
                         }
                     } else if (curblock->blktype() == ASTBlock::BLK_ELSE) {
+                        if (mod->verCompare(2, 7) == 0 && line_start_at(curpos) == curpos) {
+                            for (auto enclosing = blocks; enclosing.size() > 1; ) {
+                                enclosing.pop();
+                                const auto loop = enclosing.top();
+                                if (loop->blktype() == ASTBlock::BLK_FOR) {
+                                    const auto iter = loop.cast<ASTIterBlock>();
+                                    if (!iter->isComprehension() && iter->start() == offs)
+                                        curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                                    break;
+                                }
+                                if (loop->blktype() == ASTBlock::BLK_WHILE) {
+                                    if (loop.cast<ASTCondBlock>()->get_loop_start() == offs)
+                                        curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                                    break;
+                                }
+                            }
+                        }
                         stack = stack_hist.top();
                         stack_hist.pop();
 
@@ -3650,7 +3667,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
                 bool loop_has_else = tmp->blktype() == ASTBlock::BLK_FOR && tmp->end() >= pos;
                 if (mod->verCompare(2, 7) == 0 && loop_has_else && tmp->end() > pos &&
-                    tmp->end() <= code->code()->length() - 3 && !source.atEof()) {
+                    tmp->end() <= code->code()->length() - 3 && !source.atEof() &&
+                    line_start_at(pos) != pos) {
                     auto probe = source;
                     int after = pos, next, target;
                     bc_next(probe, mod, next, target, after);
