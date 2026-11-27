@@ -1025,6 +1025,30 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         handler->setEnd(static_cast<int>(target));
         return true;
     };
+    const auto finish_try_else_in_guard = [&](int64_t target) {
+        if (mod->verCompare(2, 7) != 0 || curblock->blktype() != ASTBlock::BLK_ELSE ||
+            curblock->is_value_alternate() || target != curblock->end() || target <= pos ||
+            blocks.size() < 4 || stack_hist.size() < 2)
+            return;
+        auto enclosing = blocks;
+        enclosing.pop();
+        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+        enclosing.pop();
+        const auto guard = enclosing.top();
+        if (!container || !container->hasExcept() || container->hasFinally() ||
+            !is_conditional_suite(guard) || guard->end() != pos)
+            return;
+
+        // The try's else ends at the separator of the outer if.
+        // Attach the try first so the jump can open the outer alternate.
+        container->append(curblock.cast<ASTNode>());
+        blocks.pop();
+        blocks.pop();
+        stack = stack_hist.top();
+        stack_hist.pop();
+        curblock = guard;
+        curblock->append(container.cast<ASTNode>());
+    };
     while (!source.atEof()) {
 #if defined(BLOCK_DEBUG) || defined(STACK_DEBUG)
         fprintf(stderr, "%-7d", pos);
@@ -2875,6 +2899,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(3, 10) >= 0)
                     offs *= sizeof(uint16_t); // // BPO-27129 
 
+                finish_try_else_in_guard(offs);
                 close_threaded_suites(offs);
                 if (handler_skips_else(offs))
                     break;
@@ -3387,8 +3412,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::JUMP_FORWARD_A:
         case Pyc::INSTRUMENTED_JUMP_FORWARD_A:
             {
-                if (mod->verCompare(2, 7) == 0 && operand <= code->code()->length() - pos)
+                if (mod->verCompare(2, 7) == 0 && operand <= code->code()->length() - pos) {
+                    finish_try_else_in_guard(int64_t(pos) + operand);
                     close_threaded_suites(pos + operand);
+                }
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_MAIN) {
                     if (operand == 0)
                         break;
