@@ -2776,10 +2776,32 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         bc_next(probe, mod, next, arg, after);
                         while (next == Pyc::JUMP_ABSOLUTE_A && arg == offs && !probe.atEof())
                             bc_next(probe, mod, next, arg, after);
+                        const auto branch = curblock;
+                        nxscriptpp_checked_block_pop(blocks);
+                        const auto owner = nxscriptpp_checked_block_top(blocks);
+                        const bool owner_separator = is_conditional_suite(owner) && owner->end() == after &&
+                            next == Pyc::JUMP_FORWARD_A && arg == 0 && line_start_at(curpos) != curpos;
+                        if (owner_separator) {
+                            auto ancestors = blocks;
+                            while (ancestors.size() > 1 && (is_conditional_suite(ancestors.top()) ||
+                                   ancestors.top()->blktype() == ASTBlock::BLK_ELSE))
+                                ancestors.pop();
+                            const auto loop = ancestors.top();
+                            const bool owned_head = (loop->blktype() == ASTBlock::BLK_FOR &&
+                                !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs) ||
+                                (loop->blktype() == ASTBlock::BLK_WHILE &&
+                                 loop.cast<ASTCondBlock>()->get_loop_start() == offs);
+                            if (owned_head) {
+                                // The true suite's backedge is followed by
+                                // the enclosing guard's own tail transfers.
+                                stack = stack_hist.top();
+                                stack_hist.pop();
+                                owner->append(branch.cast<ASTNode>());
+                                curblock = owner;
+                                break;
+                            }
+                        }
                         if (next == Pyc::POP_BLOCK) {
-                            const auto branch = curblock;
-                            nxscriptpp_checked_block_pop(blocks);
-                            const auto owner = nxscriptpp_checked_block_top(blocks);
                             auto loop = owner;
                             if (owner->blktype() == ASTBlock::BLK_ELSE && owner->end() == after - 1 &&
                                 blocks.size() > 1) {
@@ -2798,8 +2820,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 curblock = owner;
                                 break;
                             }
-                            blocks.push(branch);
                         }
+                        blocks.push(branch);
                     }
                     if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_WHILE &&
                         curblock->end() == pos && curblock.cast<ASTCondBlock>()->is_unconditional_loop() &&
