@@ -3568,8 +3568,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             auto enclosing = blocks;
                             enclosing.pop();
                             const auto owner = enclosing.top();
-                            if (next == Pyc::JUMP_FORWARD_A && arg == 0 && is_conditional_suite(owner) &&
-                                owner->end() == at && curblock->end() == at && owner->size()) {
+                            const bool separator = (next == Pyc::JUMP_FORWARD_A && arg == 0) ||
+                                (next == Pyc::JUMP_ABSOLUTE_A && arg > at && arg <= code->code()->length());
+                            if (separator && is_conditional_suite(owner) && owner->end() == at &&
+                                curblock->end() == at && owner->size()) {
                                 const auto preceding = owner->nodes().back().try_cast<ASTCondBlock>();
                                 if (preceding && is_conditional_suite(preceding.cast<ASTBlock>()) &&
                                     preceding->get_body_start() >= 0 && preceding->end() <= curpos) {
@@ -3579,8 +3581,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                         PycBuffer arm(bytes->value() + offset, bytes->length() - offset);
                                         while (offset < preceding->end()) {
                                             bc_next(arm, mod, next, arg, offset);
-                                            if (next == Pyc::JUMP_ABSOLUTE_A && arg == curpos) {
-                                                // Both arms reach this source-line continue.
+                                            if (next == Pyc::JUMP_ABSOLUTE_A &&
+                                                (arg == curpos || (arg == offs && offset == preceding->end()))) {
+                                                // The other arm may jump to the continue
+                                                // itself or directly to its loop head.
                                                 shared_continue = true;
                                                 break;
                                             }
