@@ -3943,11 +3943,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
 
-                if (curblock->nodes().size() &&
-                        curblock->nodes().back().type() == ASTNode::NODE_KEYWORD &&
-                        !(mod->majorVer() == 2 && mod->minorVer() == 7 &&
-                          curblock->nodes().back().cast<ASTKeyword>()->key() == ASTKeyword::KW_BREAK)) {
-                    curblock->removeLast();
+                if (curblock->size() && curblock->nodes().back().type() == ASTNode::NODE_KEYWORD) {
+                    const auto word = curblock->nodes().back().cast<ASTKeyword>()->key();
+                    const bool explicit_exit = mod->verCompare(2, 7) == 0 &&
+                        (word == ASTKeyword::KW_BREAK ||
+                         (word == ASTKeyword::KW_CONTINUE && curblock->blktype() == ASTBlock::BLK_TRY));
+                    if (!explicit_exit)
+                        curblock->removeLast();
                 }
 
                 if (curblock->blktype() == ASTBlock::BLK_IF
