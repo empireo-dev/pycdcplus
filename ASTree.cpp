@@ -1138,8 +1138,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             const auto inner_try = enclosing.top().try_cast<ASTContainerBlock>();
             const bool completed_try_else = suite->blktype() == ASTBlock::BLK_ELSE && inner_try &&
                 inner_try->hasExcept() && !inner_try->hasFinally() && inner_try->end() <= curpos;
+            bool empty_else_alias = false;
+            if (suite->blktype() == ASTBlock::BLK_ELSE && !suite->size() &&
+                suite->end() > pos && suite->end() < target) {
+                const auto exit = forward_destination(*code, mod, suite->end());
+                empty_else_alias = exit && exit == forward_destination(*code, mod, static_cast<int>(target));
+            }
             if (suite->end() != target && !ends_at_handler_marker &&
-                !(completed_try_else && suite->end() == curpos)) {
+                !empty_else_alias && !(completed_try_else && suite->end() == curpos)) {
                 enclosing.push(suite);
                 break;
             }
@@ -1189,40 +1195,60 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             (target == pos && curblock->end() != pos) || blocks.size() < 4 || stack_hist.size() < 2)
             return;
         auto enclosing = blocks;
+        auto try_else = enclosing.top();
         enclosing.pop();
-        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+        auto container = enclosing.top().try_cast<ASTContainerBlock>();
+        unsigned nested_alternates = 0;
+        while (!container && target > pos && try_else->end() == target && enclosing.size() > 2 &&
+               enclosing.top()->blktype() == ASTBlock::BLK_ELSE && !enclosing.top()->is_value_alternate()) {
+            ++nested_alternates;
+            try_else = enclosing.top();
+            enclosing.pop();
+            container = enclosing.top().try_cast<ASTContainerBlock>();
+        }
+        if (!container || !container->hasExcept() || container->hasFinally() ||
+            stack_hist.size() <= nested_alternates + 1)
+            return;
         enclosing.pop();
         const auto owner = enclosing.top();
         while (enclosing.size() > 1 && enclosing.top()->blktype() == ASTBlock::BLK_ELSE &&
                !enclosing.top()->is_value_alternate() && enclosing.top()->end() == target)
             enclosing.pop();
         const auto guard = enclosing.top();
-        if (!container || !container->hasExcept() || container->hasFinally() ||
-            !is_conditional_suite(guard) || (guard->end() != pos &&
-             !(curblock->end() == pos && guard->end() == target && zero_separator(pos, target))))
+        if (!is_conditional_suite(guard) || (guard->end() != pos &&
+            !(try_else->end() == pos && guard->end() == target && zero_separator(pos, target))))
             return;
 
         if (target < pos) {
             // The try's else may close on a loop backedge also reached
             // through one of the handler's forward jump aliases.
-            if (curblock->end() <= pos ||
-                !threads_to_loop_head(*code, mod, curblock->end(), static_cast<int>(target)))
+            if (try_else->end() <= pos ||
+                !threads_to_loop_head(*code, mod, try_else->end(), static_cast<int>(target)))
                 return;
             while (enclosing.size() > 1 && is_conditional_suite(enclosing.top()))
                 enclosing.pop();
             const auto loop = enclosing.top();
             if (!loop_tail_join(*code, mod, loop, static_cast<int>(target), pos))
                 return;
-        } else if (target != curblock->end()) {
+        } else if (target != try_else->end()) {
             // The exception handler may exit through a jump over END_FINALLY.
-            const auto handler_exit = forward_destination(*code, mod, curblock->end());
+            const auto handler_exit = forward_destination(*code, mod, try_else->end());
             if (!handler_exit || handler_exit != forward_destination(*code, mod, static_cast<int>(target)))
                 return;
         }
 
         // The try's else ends at the separator of the outer if.
         // Attach the try first so the jump can open the outer alternate.
-        container->append(curblock.cast<ASTNode>());
+        for (; nested_alternates; --nested_alternates) {
+            const auto child = curblock;
+            blocks.pop();
+            curblock = blocks.top();
+            stack = stack_hist.top();
+            stack_hist.pop();
+            if (child->size())
+                curblock->append(child.cast<ASTNode>());
+        }
+        container->append(try_else.cast<ASTNode>());
         blocks.pop();
         blocks.pop();
         stack = stack_hist.top();
@@ -3266,6 +3292,17 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         blocks.size() > 2 && is_conditional_suite(curblock)) {
                         auto enclosing = blocks;
                         enclosing.pop();
+                        const auto parent = enclosing.top();
+                        if (parent->blktype() == ASTBlock::BLK_ELSE && !parent->is_value_alternate() &&
+                            parent->end() == offs && enclosing.size() > 2) {
+                            enclosing.pop();
+                            const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+                            if (container && container->hasExcept() && !container->hasFinally() &&
+                                container->end() <= curpos)
+                                enclosing.pop();
+                            else
+                                enclosing.push(parent);
+                        }
                         closes_outer_guard = is_conditional_suite(enclosing.top()) &&
                             enclosing.top()->end() == after;
                     }
