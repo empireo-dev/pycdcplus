@@ -3040,10 +3040,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const auto parent = enclosing.top();
                         if (is_conditional_suite(parent) && parent->end() == after) {
                             enclosing.pop();
-                            // Statement guards can also end at the loop head.
-                            while (enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
-                                   enclosing.top()->end() < curpos)
+                            // The separator can be inside another guard
+                            // enclosing the same loop iteration.
+                            int suite_limit = code->code()->length();
+                            while (enclosing.size() > 1 && is_conditional_suite(enclosing.top())) {
+                                const int end = enclosing.top()->end();
+                                if (end > curpos)
+                                    suite_limit = std::min(suite_limit, end);
                                 enclosing.pop();
+                            }
                             const auto loop = enclosing.top();
                             int head = backedge;
                             if (loop->blktype() == ASTBlock::BLK_FOR)
@@ -3053,7 +3058,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             const auto exhaustion = loop_tail_join(*code, mod, enclosing.top(), head, after);
                             // Both transfers return to the same iteration.
                             // The second separates the outer conditional arms.
-                            closes_for_arm = exhaustion && offs < *exhaustion &&
+                            closes_for_arm = exhaustion && offs < std::min(*exhaustion, suite_limit) &&
                                 threads_to_loop_head(*code, mod, offs, head) &&
                                 threads_to_loop_head(*code, mod, backedge, head);
                         }
