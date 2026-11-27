@@ -50,6 +50,7 @@ public:
         optimizer_gaps = 2,
         distribute_tests = 4,
         explicit_continues = 8,
+        literal_control_flow = 16,
     };
     struct LayoutPreference {
         int first_line;
@@ -151,6 +152,13 @@ public:
         return use_layout(explicit_continues, _explicit_continues);
     }
 
+    void prefer_literal_control_flow() { _literal_control_flow = true; }
+    bool has_literal_control_flow() const { return _literal_control_flow_seen; }
+    bool render_literal_control_flow() {
+        _literal_control_flow_seen = true;
+        return use_layout(literal_control_flow, _literal_control_flow);
+    }
+
     static bool isSupportedVersion(int major, int minor);
 
 private:
@@ -171,6 +179,8 @@ private:
     bool _distributed_test_seen = false;
     bool _explicit_continues = false;
     bool _continue_alternative_seen = false;
+    bool _literal_control_flow = false;
+    bool _literal_control_flow_seen = false;
     const LayoutPreference* _scope_layouts = nullptr;
     std::size_t _scope_layout_count = 0;
     const LayoutPreference* _current_layout = nullptr;

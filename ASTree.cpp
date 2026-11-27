@@ -797,6 +797,24 @@ static bool is_foldable_literal_operation(ASTBinary::BinOp op, int left, int rig
     }
 }
 
+static bool needs_literal_control_flow(const ASTBinary& binary)
+{
+    const auto left = literal_type(binary.left());
+    const auto right = literal_type(binary.right());
+    if (!is_integer_literal(right))
+        return false;
+    switch (binary.op()) {
+    case ASTBinary::BIN_LSHIFT:
+    case ASTBinary::BIN_RSHIFT:
+    case ASTBinary::BIN_POWER:
+        return is_integer_literal(left);
+    case ASTBinary::BIN_MODULO:
+        return left == PycObject::TYPE_STRING || left == PycObject::TYPE_INTERNED;
+    default:
+        return false;
+    }
+}
+
 static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                  PycRef<ASTNode> outer_iter = nullptr,
                                  bool hidden_comprehension = false,
@@ -1028,6 +1046,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             if (value.type() == ASTNode::NODE_CHAINSTORE)
                 return false;
             values.push_back(value);
+        }
+        if (std::all_of(values.begin(), values.end(), [](const auto& value) {
+                return is_integer_literal(literal_type(value));
+            }) && mod->render_literal_control_flow()) {
+            // A constant branch keeps the tuple from folding before the
+            // optimizer can recover the original stack rotation.
+            const auto literal = values.front();
+            PycRef<ASTNode> one = new ASTObject(new PycInt(1));
+            PycRef<ASTNode> guard = new ASTCondBlock(ASTBlock::BLK_IF, 0, one);
+            values.front() = new ASTTernary(guard, literal, literal);
         }
         for (int i = 0; i < count; ++i)
             stack.pop();
@@ -5916,7 +5944,18 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 print_ordered(node, bin->left(), mod, pyc_output);
             }
             pyc_output << bin->op_str();
-            print_ordered(node, bin->right(), mod, pyc_output);
+            if (mod->verCompare(2, 7) == 0 && needs_literal_control_flow(*bin) &&
+                mod->render_literal_control_flow()) {
+                // The literal is the same on either path. The join keeps
+                // this operation out of the compiler's literal folding.
+                pyc_output << '(';
+                print_src(bin->right(), mod, pyc_output);
+                pyc_output << " if 1 else ";
+                print_src(bin->right(), mod, pyc_output);
+                pyc_output << ')';
+            } else {
+                print_ordered(node, bin->right(), mod, pyc_output);
+            }
             if (node.type() == ASTNode::NODE_COMPARE) {
                 for (const auto& [op, right] : node.cast<ASTCompare>()->get_tail()) {
                     const ASTCompare suffix(nullptr, nullptr, op);
