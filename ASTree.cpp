@@ -5475,16 +5475,29 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             PycRef<ASTCall> call = node.cast<ASTCall>();
             print_primary(call->func(), mod, pyc_output);
             pyc_output << "(";
+            // A long expression kept on one line can overflow Python 2.7's
+            // line-table byte deltas, disabling the peephole optimizer.
+            const bool wrap = mod->verCompare(2, 7) == 0 &&
+                call->pparams().size() + call->kwparams().size() >= 8 && mod->preserve_optimizer_gap();
             bool first = true;
-            for (const auto& param : call->pparams()) {
-                if (!first)
-                    pyc_output << ", ";
-                print_src(param, mod, pyc_output);
+            const auto separate = [&] {
+                if (!first) {
+                    pyc_output << ',';
+                    if (wrap) {
+                        pyc_output << '\n';
+                        start_line(cur_indent + 2, pyc_output);
+                    } else {
+                        pyc_output << ' ';
+                    }
+                }
                 first = false;
+            };
+            for (const auto& param : call->pparams()) {
+                separate();
+                print_src(param, mod, pyc_output);
             }
             for (const auto& param : call->kwparams()) {
-                if (!first)
-                    pyc_output << ", ";
+                separate();
                 if (param.first.type() == ASTNode::NODE_NAME) {
                     pyc_output << param.first.cast<ASTName>()->name()->value() << " = ";
                 } else {
@@ -5492,21 +5505,16 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     pyc_output << str_name->value() << " = ";
                 }
                 print_src(param.second, mod, pyc_output);
-                first = false;
             }
             if (call->hasVar()) {
-                if (!first)
-                    pyc_output << ", ";
+                separate();
                 pyc_output << "*";
                 print_src(call->var(), mod, pyc_output);
-                first = false;
             }
             if (call->hasKW()) {
-                if (!first)
-                    pyc_output << ", ";
+                separate();
                 pyc_output << "**";
                 print_src(call->kw(), mod, pyc_output);
-                first = false;
             }
             pyc_output << ")";
         }
