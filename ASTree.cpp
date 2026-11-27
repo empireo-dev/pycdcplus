@@ -529,7 +529,7 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
                 }
             }
             const bool valid_failure = skips_iteration || (!in_comprehension && target > pos &&
-                (target <= limit || (outer_exit && target == *outer_exit)));
+                (target <= limit || (outer_exit && forward_destination(code, mod, target) == outer_exit)));
             if (!valid_failure || (failure && target != *failure)) {
                 failure.reset();
                 break;
