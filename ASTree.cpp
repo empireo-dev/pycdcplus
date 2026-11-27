@@ -2059,18 +2059,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 bool starts_elif = mod->verCompare(2, 7) != 0 ||
                     curblock->inited() == ASTCondBlock::PRE_POPPED;
-                // A complete nested if can finish before the surrounding
-                // else suite. Its own zero-distance jump marks that join.
+                // A nested conditional can join before the outer else
+                // ends. Its own closing transfer identifies that join.
                 if (mod->verCompare(2, 7) == 0 && starts_elif &&
                     curblock->blktype() == ASTBlock::BLK_ELSE && curblock->size() == 0 &&
                     popped == ASTCondBlock::PRE_POPPED && operand - pos >= 3 &&
                     operand < curblock->end() && operand <= code->code()->length()) {
                     const auto* suffix = reinterpret_cast<const unsigned char*>(code->code()->value() + operand - 3);
-                    if (Pyc::ByteToOpcode(2, 7, suffix[0]) == Pyc::JUMP_FORWARD_A && suffix[1] == 0 && suffix[2] == 0) {
+                    const int op = Pyc::ByteToOpcode(2, 7, suffix[0]);
+                    const int arg = suffix[1] | (int(suffix[2]) << 8);
+                    const int64_t join = op == Pyc::JUMP_FORWARD_A ? int64_t(operand) + arg : arg;
+                    if ((op == Pyc::JUMP_FORWARD_A || op == Pyc::JUMP_ABSOLUTE_A) &&
+                        join >= operand && join < curblock->end()) {
                         auto probe = source;
-                        int at = pos, next, arg;
+                        int at = pos, next, unused;
                         while (at < operand - 3)
-                            bc_next(probe, mod, next, arg, at);
+                            bc_next(probe, mod, next, unused, at);
                         starts_elif = at != operand - 3;
                     }
                 }
