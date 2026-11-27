@@ -5172,24 +5172,64 @@ static void print_optimizer_gap(std::ostream& out)
     out << "# Preserve Python 2.7 code compiled without peephole optimization.\n" << gap;
 }
 
+static PycRef<ASTBinary> logical_binary(const PycRef<ASTNode>& value)
+{
+    if (value.type() == ASTNode::NODE_BINARY) {
+        const auto binary = value.cast<ASTBinary>();
+        if (binary->op() == ASTBinary::BIN_LOG_AND || binary->op() == ASTBinary::BIN_LOG_OR)
+            return binary;
+    }
+    return nullptr;
+}
+
+static bool has_distributable_test(const PycRef<ASTNode>& value, bool negative, unsigned depth = 0)
+{
+    if (depth == 64)
+        return false;
+    if (const auto binary = logical_binary(value))
+        return negative || has_distributable_test(binary->left(), false, depth + 1) ||
+            has_distributable_test(binary->right(), false, depth + 1);
+    const auto unary = value.try_cast<ASTUnary>();
+    return unary && unary->op() == ASTUnary::UN_NOT &&
+        (negative || has_distributable_test(unary->operand(), true, depth + 1));
+}
+
+static PycRef<ASTNode> distribute_condition(const PycRef<ASTNode>& value, bool negative, unsigned depth = 0)
+{
+    if (depth == 64)
+        throw std::runtime_error("condition nesting limit");
+    if (const auto binary = logical_binary(value)) {
+        auto left = distribute_condition(binary->left(), negative, depth + 1);
+        auto right = distribute_condition(binary->right(), negative, depth + 1);
+        if (!negative && left.isIdent(binary->left()) && right.isIdent(binary->right()))
+            return value;
+        auto op = binary->op();
+        if (negative)
+            op = op == ASTBinary::BIN_LOG_AND ? ASTBinary::BIN_LOG_OR : ASTBinary::BIN_LOG_AND;
+        return new ASTBinary(std::move(left), std::move(right), op);
+    }
+    const auto unary = value.try_cast<ASTUnary>();
+    if (unary && unary->op() == ASTUnary::UN_NOT)
+        return distribute_condition(unary->operand(), !negative, depth + 1);
+    if (negative)
+        return new ASTUnary(value, ASTUnary::UN_NOT);
+    return value;
+}
+
 static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ostream& pyc_output)
 {
     const auto value = branch.cond();
+    if (mod->verCompare(2, 7) == 0 && has_distributable_test(value, branch.negative()) &&
+        mod->distribute_test()) {
+        print_src(distribute_condition(value, branch.negative()), mod, pyc_output);
+        return;
+    }
     if (!branch.negative()) {
         print_src(value, mod, pyc_output);
         return;
     }
 
-    const auto binary = value.type() == ASTNode::NODE_BINARY ? value.cast<ASTBinary>() : nullptr;
-    const bool group = binary && (binary->op() == ASTBinary::BIN_LOG_AND || binary->op() == ASTBinary::BIN_LOG_OR);
-    const auto unary = value.try_cast<ASTUnary>();
-    if (mod->verCompare(2, 7) == 0 && (group || (unary && unary->op() == ASTUnary::UN_NOT)) &&
-        mod->distribute_test()) {
-        // In a consuming test the distributed form can preserve the
-        // bytecode's direct branches in place of a retained Boolean operand.
-        print_src(negate_test(value), mod, pyc_output);
-        return;
-    }
+    const bool group = logical_binary(value) != nullptr;
     pyc_output << (group ? "not (" : "not ");
     print_src(value, mod, pyc_output);
     if (group)
