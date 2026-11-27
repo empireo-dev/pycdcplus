@@ -516,6 +516,42 @@ static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
     return static_cast<int>(exhausted);
 }
 
+// CPython 2.7 drops both the test and POP_BLOCK for a constant-true
+// while. Its final backedge may precede the enclosing if's separator.
+static std::optional<int> unconditional_loop_end(const PycCode& code, PycModule* mod,
+                                                 PycBuffer body, int head, int setup_exit,
+                                                 const PycRef<ASTBlock>& owner)
+{
+    const auto bytes = code.code();
+    const auto final_backedge = [&](int end) {
+        if (end < int64_t(head) + 3 || end > bytes->length())
+            return false;
+        const auto* instruction = reinterpret_cast<const unsigned char*>(bytes->value() + end - 3);
+        return Pyc::ByteToOpcode(2, 7, instruction[0]) == Pyc::JUMP_ABSOLUTE_A &&
+            (instruction[1] | (int(instruction[2]) << 8)) == head;
+    };
+    int end = setup_exit;
+    if (!final_backedge(end)) {
+        const int alternate = owner->end();
+        if (!is_conditional_suite(owner) || alternate > setup_exit || alternate < 3 ||
+            alternate > bytes->length() || !final_backedge(alternate - 3))
+            return {};
+        end = alternate - 3;
+        PycBuffer separator(bytes->value() + end, 3);
+        int at = end, op, arg;
+        bc_next(separator, mod, op, arg, at);
+        if (!((op == Pyc::JUMP_FORWARD_A && int64_t(at) + arg == setup_exit) ||
+              (op == Pyc::JUMP_ABSOLUTE_A && arg == setup_exit)))
+            return {};
+    }
+
+    // Confirm the suffix starts on a genuine instruction boundary.
+    int at = head, op, arg;
+    while (at < end - 3)
+        bc_next(body, mod, op, arg, at);
+    return at == end - 3 ? std::optional<int>(end) : std::nullopt;
+}
+
 static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset)
 {
     const auto bytes = code.code();
@@ -2354,7 +2390,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                nxscriptpp_branch_reaches_body(source, mod, pos, curblock->end()))
                            && (curblock->blktype() == ASTBlock::BLK_IF
                            || curblock->blktype() == ASTBlock::BLK_ELIF
-                           || curblock->blktype() == ASTBlock::BLK_WHILE)) {
+                           || (curblock->blktype() == ASTBlock::BLK_WHILE &&
+                               !curblock.cast<ASTCondBlock>()->is_unconditional_loop()))) {
                     PycRef<ASTNode> newcond;
                     PycRef<ASTCondBlock> top = curblock.cast<ASTCondBlock>();
                     PycRef<ASTNode> cond1 = top->cond();
@@ -2721,6 +2758,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             }
                             blocks.push(branch);
                         }
+                    }
+                    if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_WHILE &&
+                        curblock->end() == pos && curblock.cast<ASTCondBlock>()->is_unconditional_loop() &&
+                        curblock.cast<ASTCondBlock>()->get_loop_start() == offs) {
+                        const auto loop = curblock;
+                        nxscriptpp_checked_block_pop(blocks);
+                        curblock = nxscriptpp_checked_block_top(blocks);
+                        curblock->append(loop.cast<ASTNode>());
+                        break;
                     }
                     if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_WHILE &&
                         curblock.cast<ASTCondBlock>()->get_loop_start() == offs && !source.atEof()) {
@@ -3896,9 +3942,22 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::SETUP_LOOP_A:
             {
-                PycRef<ASTCondBlock> next = new ASTCondBlock(ASTBlock::BLK_WHILE, pos+operand, NULL, false);
+                const auto exit = int64_t(pos) + operand;
+                if (exit < pos || exit > code->code()->length())
+                    throw std::runtime_error("invalid loop setup target");
+                const auto unconditioned = mod->verCompare(2, 7) == 0 ?
+                    unconditional_loop_end(*code, mod, source, pos, static_cast<int>(exit), curblock) : std::nullopt;
+                PycRef<ASTNode> condition;
+                if (unconditioned)
+                    condition = new ASTObject(new PycInt(1));
+                PycRef<ASTCondBlock> next = new ASTCondBlock(ASTBlock::BLK_WHILE,
+                    unconditioned.value_or(static_cast<int>(exit)), condition, false);
                 if (mod->verCompare(2, 7) == 0)
                     next->set_loop_start(pos);
+                if (unconditioned) {
+                    next->mark_unconditional_loop();
+                    next->init();
+                }
                 blocks.push(next.cast<ASTBlock>());
                 curblock = nxscriptpp_checked_block_top(blocks);
             }

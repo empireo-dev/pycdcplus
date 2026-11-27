@@ -636,6 +636,8 @@ public:
     void set_join(int join) { _join = join; }
     void set_loop_start(int start) { _loop_start = start; }
     int get_loop_start() const { return _loop_start; }
+    void mark_unconditional_loop() { _unconditional_loop = true; }
+    bool is_unconditional_loop() const { return _unconditional_loop; }
     void set_backward_test() { _backward_test = true; }
     bool has_backward_test() const { return _backward_test; }
     void set_body_start(int offset) { _body_start = offset; }
@@ -651,6 +653,7 @@ private:
     // Common exit of an elif chain, distinct from the next false branch.
     int _join = 0;
     int _loop_start = -1;
+    bool _unconditional_loop = false;
     bool _backward_test = false;
     int _body_start = -1;
     bool _guarded_assertion = false;
