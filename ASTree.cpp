@@ -998,9 +998,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         curblock->init();
         blocks.push(curblock);
     };
-    const auto handler_skips_else = [&](int target) {
+    const auto handler_skips_else = [&](int64_t target) {
         if (curblock->blktype() != ASTBlock::BLK_EXCEPT || blocks.size() < 2 ||
-            !ends_handlers(pos) || target <= pos + 1)
+            !ends_handlers(pos) || target <= pos + 1 || target > code->code()->length())
             return false;
         const auto handler = curblock;
         blocks.pop();
@@ -1009,7 +1009,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         if (!container || container->hasFinally() || container->end() != pos + 1)
             return false;
         // The normal try exit enters the else suite after END_FINALLY.
-        handler->setEnd(target);
+        handler->setEnd(static_cast<int>(target));
         return true;
     };
     while (!source.atEof()) {
@@ -2976,10 +2976,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                     ++suites;
                                 }
                                 const auto owner = enclosing.top();
+                                const auto common = forward_destination(*code, mod, static_cast<int>(destination));
                                 if (suites && stack_hist.size() >= suites && is_conditional_suite(owner) &&
                                     (owner->end() == destination ||
-                                     (owner->end() >= end && forward_destination(*code, mod, owner->end()) ==
-                                      forward_destination(*code, mod, static_cast<int>(destination))))) {
+                                     (owner->end() >= end && common && forward_destination(*code, mod, owner->end()) == common))) {
                                     // The first backedge ends the inner
                                     // guards. The source-line continue
                                     // belongs to their enclosing suite.
@@ -3404,7 +3404,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 const bool value_alternate = mod->verCompare(2, 7) == 0 && curblock->end() == pos &&
                     curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 && !stack_hist.empty() &&
                     stack.get_size() == stack_hist.top().get_size() + 1;
-                if (handler_skips_else(pos + offs))
+                if (handler_skips_else(int64_t(pos) + offs))
                     break;
 
                 if (!stack_hist.empty()) {
