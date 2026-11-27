@@ -49,6 +49,7 @@ public:
         fold_branches = 1,
         optimizer_gaps = 2,
         distribute_tests = 4,
+        explicit_continues = 8,
     };
     struct LayoutPreference {
         int first_line;
@@ -143,6 +144,13 @@ public:
         return use_layout(distribute_tests, _distribute_tests);
     }
 
+    void prefer_explicit_continues() { _explicit_continues = true; }
+    bool has_explicit_continue() const { return _continue_alternative_seen; }
+    bool render_explicit_continue() {
+        _continue_alternative_seen = true;
+        return use_layout(explicit_continues, _explicit_continues);
+    }
+
     static bool isSupportedVersion(int major, int minor);
 
 private:
@@ -161,6 +169,8 @@ private:
     bool _optimizer_gap_seen = false;
     bool _distribute_tests = false;
     bool _distributed_test_seen = false;
+    bool _explicit_continues = false;
+    bool _continue_alternative_seen = false;
     const LayoutPreference* _scope_layouts = nullptr;
     std::size_t _scope_layout_count = 0;
     const LayoutPreference* _current_layout = nullptr;

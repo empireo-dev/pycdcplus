@@ -2478,6 +2478,35 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     offs += pos;
                 }
 
+                if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED && offs < curpos &&
+                    value_conditions.empty() && comparison_chains.empty() &&
+                    (is_conditional_suite(curblock) ||
+                     (curblock->blktype() == ASTBlock::BLK_ELSE && !curblock->is_value_alternate()))) {
+                    // An optimized conditional edge can jump directly to
+                    // the iterator, with no separate continue instruction.
+                    auto enclosing = blocks;
+                    while (enclosing.size() > 1) {
+                        const auto suite = enclosing.top();
+                        if (!is_conditional_suite(suite) &&
+                            (suite->blktype() != ASTBlock::BLK_ELSE || suite->is_value_alternate()))
+                            break;
+                        enclosing.pop();
+                    }
+                    const auto loop = enclosing.top();
+                    const bool for_head = loop->blktype() == ASTBlock::BLK_FOR &&
+                        !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs;
+                    const bool while_head = loop->blktype() == ASTBlock::BLK_WHILE &&
+                        loop.cast<ASTCondBlock>()->get_loop_start() == offs;
+                    if ((for_head || while_head) && mod->render_explicit_continue()) {
+                        PycRef<ASTCondBlock> branch = new ASTCondBlock(ASTBlock::BLK_IF, pos, cond, !neg);
+                        branch->init(ASTCondBlock::PRE_POPPED);
+                        branch->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                        curblock->append(branch.cast<ASTNode>());
+                        stack_hist.pop();
+                        break;
+                    }
+                }
+
                 bool starts_guarded_assertion = false;
                 if (mod->verCompare(2, 7) == 0 && neg && popped == ASTCondBlock::PRE_POPPED &&
                     curblock->blktype() == ASTBlock::BLK_IF && curblock->size() == 0 &&
