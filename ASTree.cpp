@@ -6285,6 +6285,52 @@ bool print_docstring(PycRef<PycObject> obj, int indent, PycModule* mod,
 
 static std::unordered_set<PycCode *> code_seen;
 
+static void print_unused_cells(const PycCode& code, PycModule* mod, std::ostream& output)
+{
+    const auto cells = code.cellVars();
+    if (!cells || cells->size() == 0)
+        return;
+    const auto bytes = code.code();
+    PycBuffer input(bytes->value(), bytes->length());
+    std::vector<bool> captured(cells->size(), false);
+    for (int at = 0, pending = cells->size(); pending && !input.atEof();) {
+        int op, arg;
+        bc_next(input, mod, op, arg, at);
+        if (op == Pyc::LOAD_CLOSURE_A && arg >= 0 && arg < cells->size() && !captured[arg]) {
+            captured[arg] = true;
+            --pending;
+        }
+    }
+    std::vector<std::string_view> unused;
+    const auto letter = [](char c) {
+        return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    };
+    for (int i = 0; i < cells->size(); ++i) {
+        if (captured[i]) continue;
+        const auto cell = cells->get(i).cast<PycString>();
+        const std::string_view name = cell->strValue();
+        if (name.empty() || !letter(name.front()) || !std::all_of(name.begin() + 1, name.end(),
+            [&](char c) { return letter(c) || (c >= '0' && c <= '9'); }))
+            return;
+        unused.push_back(name);
+    }
+    if (unused.empty()) return;
+
+    // The symbol table can retain cells from a closure eliminated by
+    // the compiler. A dead suite restores those bindings without code.
+    start_line(cur_indent + 1, output);
+    output << "if 0:\n";
+    start_line(cur_indent + 2, output);
+    for (const auto name : unused)
+        output << name << " = ";
+    output << "None\n";
+    start_line(cur_indent + 2, output);
+    output << "lambda: (";
+    for (const auto name : unused)
+        output << name << ", ";
+    output << ")\n";
+}
+
 void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
 {
     const PycModule::ScopeLayout scoped_layout(*mod, *code);
@@ -6394,6 +6440,8 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
     if (printDocstringAndGlobals) {
         if (code->consts()->size())
             print_docstring(code->getConst(0), cur_indent + 1, mod, pyc_output);
+        if (mod->verCompare(2, 7) == 0)
+            print_unused_cells(*code, mod, pyc_output);
 
         if (!code->getGlobals().empty())
             clean->insert(clean->nodes().begin(), new ASTGlobal(code->getGlobals()));
