@@ -2505,6 +2505,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(2, 7) == 0 && popped == ASTCondBlock::PRE_POPPED && offs < curpos &&
                     value_conditions.empty() && comparison_chains.empty() &&
                     (is_conditional_suite(curblock) ||
+                     curblock->blktype() == ASTBlock::BLK_EXCEPT ||
                      (curblock->blktype() == ASTBlock::BLK_ELSE && !curblock->is_value_alternate()))) {
                     // An optimized conditional edge can jump directly to
                     // the iterator, with no separate continue instruction.
@@ -2515,6 +2516,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             (suite->blktype() != ASTBlock::BLK_ELSE || suite->is_value_alternate()))
                             break;
                         enclosing.pop();
+                    }
+                    if (enclosing.size() > 2 && enclosing.top()->blktype() == ASTBlock::BLK_EXCEPT) {
+                        const auto clause = enclosing.top().cast<ASTCondBlock>();
+                        enclosing.pop();
+                        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+                        if (container && !container->hasFinally() &&
+                            (container->get_shared_exit() == offs || clause->get_handler_mismatch() >= pos))
+                            enclosing.pop();
                     }
                     const auto loop = enclosing.top();
                     const bool for_head = loop->blktype() == ASTBlock::BLK_FOR &&
@@ -4212,19 +4221,28 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT &&
                     !source.atEof()) {
                     const int mismatch = curblock.cast<ASTCondBlock>()->get_handler_mismatch();
-                    if (mismatch > pos && (begins_handler(mismatch) || ends_handlers(mismatch))) {
+                    const bool next_handler = mismatch > pos && begins_handler(mismatch);
+                    if (mismatch > pos && (next_handler || ends_handlers(mismatch))) {
                         auto probe = source;
                         int after = pos, next, arg;
                         bc_next(probe, mod, next, arg, after);
-                        const bool jump = next == Pyc::JUMP_ABSOLUTE_A || next == Pyc::JUMP_FORWARD_A;
-                        if (!jump && is_unentered_region(*code, mod, pos, mismatch))
+                        const auto is_jump = [](int op) {
+                            return op == Pyc::JUMP_ABSOLUTE_A || op == Pyc::JUMP_FORWARD_A;
+                        };
+                        if (!is_jump(next) && is_unentered_region(*code, mod, pos, mismatch))
                             break;
-                        if (jump && after == mismatch && begins_handler(mismatch) &&
-                            is_unentered_region(*code, mod, pos, mismatch)) {
-                            // The handler's unreachable normal exit must
-                            // leave the next exception match intact.
-                            source = probe;
-                            pos = after;
+                        if (is_jump(next) && next_handler) {
+                            const bool multiple_jumps = after < mismatch;
+                            while (after < mismatch && !probe.atEof() && is_jump(next))
+                                bc_next(probe, mod, next, arg, after);
+                            if (after == mismatch && is_jump(next) &&
+                                is_unentered_region(*code, mod, pos, mismatch) &&
+                                (!multiple_jumps || mod->render_explicit_continue())) {
+                                // Unreachable exits must leave the next
+                                // exception match intact.
+                                source = probe;
+                                pos = after;
+                            }
                         }
                     }
                 }
