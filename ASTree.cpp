@@ -4693,6 +4693,28 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     const auto* separator = reinterpret_cast<const unsigned char*>(
                         code->code()->value() + curblock->end() - 3);
                     const auto tail = Pyc::ByteToOpcode(2, 7, separator[0]);
+                    if (blocks.size() > 2 && next != Pyc::JUMP_FORWARD_A && next != Pyc::JUMP_ABSOLUTE_A) {
+                        auto enclosing = blocks;
+                        enclosing.pop();
+                        const auto parent = enclosing.top();
+                        const int boundary = parent->end();
+                        if (is_conditional_suite(parent) && boundary > pos + 6 && boundary < curblock->end()) {
+                            PycBuffer separators(code->code()->value() + boundary - 6, 6);
+                            int at = boundary - 6, inner_op, inner_target, outer_op, outer_delta;
+                            bc_next(separators, mod, inner_op, inner_target, at);
+                            if (inner_op == Pyc::JUMP_ABSOLUTE_A && at == boundary - 3 &&
+                                inner_target == curblock->end()) {
+                                bc_next(separators, mod, outer_op, outer_delta, at);
+                                if (outer_op == Pyc::JUMP_FORWARD_A && at == boundary &&
+                                    outer_delta == inner_target - boundary &&
+                                    is_unentered_region(*code, mod, pos, boundary - 6)) {
+                                    // A return may leave a dead inner suite before the
+                                    // two jumps that close it and its enclosing guard.
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     if (next != Pyc::JUMP_FORWARD_A && next != Pyc::JUMP_ABSOLUTE_A &&
                         (tail == Pyc::JUMP_FORWARD_A || tail == Pyc::JUMP_ABSOLUTE_A) &&
                         is_unentered_region(*code, mod, pos, curblock->end())) {
