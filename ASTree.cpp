@@ -3763,7 +3763,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     ASTTuple::value_t values;
                     stack.push(new ASTTuple(values));
                 } else if (t_ob->object().type() == PycObject::TYPE_NONE) {
-                    stack.push(NULL);
+                    // Distinguish a discarded literal from synthetic empty stack entries.
+                    auto following = source;
+                    int next = Pyc::NOP, arg, after = pos;
+                    if (mod->verCompare(2, 7) == 0 && !following.atEof())
+                        bc_next(following, mod, next, arg, after);
+                    stack.push(next == Pyc::POP_TOP ? t_ob.cast<ASTNode>() : nullptr);
                 } else {
                     stack.push(t_ob.cast<ASTNode>());
                 }
