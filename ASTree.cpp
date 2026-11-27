@@ -3017,18 +3017,25 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             (parent->blktype() == ASTBlock::BLK_IF || parent->blktype() == ASTBlock::BLK_ELIF);
                     }
                     bool closes_for_arm = false;
-                    if (after < offs && next == Pyc::JUMP_ABSOLUTE_A && backedge < pos &&
-                        blocks.size() > 2 && is_conditional_suite(curblock)) {
+                    if (after < offs && next == Pyc::JUMP_ABSOLUTE_A &&
+                        blocks.size() > 2 && is_conditional_suite(curblock) && mod->prefer_structured_branch()) {
                         auto enclosing = blocks;
                         enclosing.pop();
                         const auto parent = enclosing.top();
                         if (is_conditional_suite(parent) && parent->end() == after) {
                             enclosing.pop();
-                            const auto exhaustion = loop_tail_join(*code, mod, enclosing.top(), backedge, after);
-                            // This guard jumps to the loop's last backedge.
-                            // The earlier backedge closes the true arm of
-                            // the enclosing conditional.
-                            closes_for_arm = exhaustion && *exhaustion - 3 == offs && mod->prefer_structured_branch();
+                            // Statement guards can also end at the loop head.
+                            while (enclosing.size() > 1 && is_conditional_suite(enclosing.top()) &&
+                                   enclosing.top()->end() < curpos)
+                                enclosing.pop();
+                            const auto loop = enclosing.top().try_cast<ASTIterBlock>();
+                            const int head = loop && !loop->isComprehension() ? loop->start() : backedge;
+                            const auto exhaustion = loop_tail_join(*code, mod, enclosing.top(), head, after);
+                            // Both transfers return to the same iteration.
+                            // The second separates the outer conditional arms.
+                            closes_for_arm = exhaustion && offs < *exhaustion &&
+                                threads_to_loop_head(*code, mod, offs, head) &&
+                                threads_to_loop_head(*code, mod, backedge, head);
                         }
                     }
                     if (closes_for_arm || (after == offs && (pos == offs || redundant_forward ||
@@ -3407,7 +3414,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const int parent_end = nxscriptpp_checked_block_top(blocks)->end();
                         const bool own_join = mod->verCompare(2, 7) == 0 && prev->end() == pos &&
                             offs > pos && offs <= code->code()->length() &&
-                            (parent_end == 0 || offs <= parent_end);
+                            (parent_end == 0 || offs <= parent_end ||
+                             (parent_end < curpos && is_conditional_suite(nxscriptpp_checked_block_top(blocks)) &&
+                              threads_to_loop_head(*code, mod, offs, parent_end)));
                         PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE,
                             own_join && mod->prefer_structured_branch() ? offs : parent_end);
                         if (value_arm && own_join)
