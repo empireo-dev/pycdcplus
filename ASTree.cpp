@@ -1878,7 +1878,18 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 } else {
                     PycRef<ASTBlock> top = nxscriptpp_checked_block_top(blocks);
                     end = top->end(); // block end position from SETUP_LOOP
-                    if (top->blktype() == ASTBlock::BLK_WHILE) {
+                    bool owns_loop_setup = top->blktype() == ASTBlock::BLK_WHILE;
+                    if (owns_loop_setup && mod->verCompare(2, 7) == 0) {
+                        // An inlined comprehension can run before the for
+                        // loop's iterator is ready or in a while condition.
+                        // Only the statement loop exits through POP_BLOCK.
+                        const int64_t exit = int64_t(pos) + operand;
+                        const auto bytes = code->code();
+                        owns_loop_setup = !top->inited() && exit >= pos && exit < end &&
+                            exit < bytes->length() &&
+                            Pyc::ByteToOpcode(2, 7, static_cast<unsigned char>(bytes->value()[exit])) == Pyc::POP_BLOCK;
+                    }
+                    if (owns_loop_setup) {
                         nxscriptpp_checked_block_pop(blocks);
                     } else {
                         comprehension = true;
