@@ -4224,6 +4224,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 stack.pop();
                 curblock->append(new ASTReturn(value));
 
+                if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELSE &&
+                    !curblock->is_value_alternate() && curblock->end() > pos && !source.atEof()) {
+                    auto probe = source;
+                    int next, arg, after = pos;
+                    bc_next(probe, mod, next, arg, after);
+                    if (next != Pyc::JUMP_FORWARD_A && next != Pyc::JUMP_ABSOLUTE_A &&
+                        is_unentered_region(*code, mod, pos, curblock->end()))
+                        break;
+                }
                 if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
                     curblock->end() > pos + 3 && curblock->end() <= code->code()->length() && !source.atEof()) {
                     auto probe = source;
