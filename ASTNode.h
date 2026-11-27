@@ -674,6 +674,8 @@ public:
     PycRef<ASTNode> condition() const { return m_cond; }
     bool isComprehension() const { return m_comp; }
     int start() const { return m_start; }
+    int exhaustion() const { return _exhaustion; }
+    void set_exhaustion(int offset) { _exhaustion = offset; }
 
     void setIndex(PycRef<ASTNode> idx) { m_idx = std::move(idx); init(); }
     void setCondition(PycRef<ASTNode> cond) { m_cond = std::move(cond); }
@@ -685,6 +687,7 @@ private:
     PycRef<ASTNode> m_cond;
     bool m_comp;
     int m_start;
+    int _exhaustion = -1;
 };
 
 class ASTContainerBlock : public ASTBlock {

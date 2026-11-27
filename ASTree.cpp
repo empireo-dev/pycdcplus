@@ -1957,6 +1957,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
 
                 PycRef<ASTIterBlock> forblk = new ASTIterBlock(ASTBlock::BLK_FOR, curpos, end, iter);
                 forblk->setComprehension(comprehension);
+                if (!comprehension && mod->verCompare(2, 7) == 0)
+                    forblk->set_exhaustion(pos + operand);
                 blocks.push(forblk.cast<ASTBlock>());
                 curblock = nxscriptpp_checked_block_top(blocks);
 
@@ -3343,6 +3345,34 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             break;
         case Pyc::POP_BLOCK:
             {
+                if (mod->verCompare(2, 7) == 0 &&
+                    (is_conditional_suite(curblock) || curblock->blktype() == ASTBlock::BLK_ELSE)) {
+                    auto enclosing = blocks;
+                    std::size_t open_suites = 0;
+                    while (is_conditional_suite(enclosing.top()) ||
+                           enclosing.top()->blktype() == ASTBlock::BLK_ELSE) {
+                        enclosing.pop();
+                        ++open_suites;
+                    }
+                    const auto owner = enclosing.top();
+                    const bool closes_for = owner->blktype() == ASTBlock::BLK_FOR &&
+                        owner.cast<ASTIterBlock>()->exhaustion() == curpos;
+                    const bool closes_while = owner->blktype() == ASTBlock::BLK_WHILE &&
+                        owner->end() == curpos && !owner.cast<ASTCondBlock>()->is_unconditional_loop();
+                    // POP_BLOCK is the iterator's real exit. Threaded
+                    // conditions can leave parser-only suites still open.
+                    if ((closes_for || closes_while) && stack_hist.size() >= open_suites) {
+                        for (; open_suites > 0; --open_suites) {
+                            const auto suite = curblock;
+                            blocks.pop();
+                            curblock = blocks.top();
+                            stack = stack_hist.top();
+                            stack_hist.pop();
+                            if (suite->blktype() != ASTBlock::BLK_ELSE || suite->size() != 0)
+                                curblock->append(suite.cast<ASTNode>());
+                        }
+                    }
+                }
                 if (curblock->blktype() == ASTBlock::BLK_CONTAINER ||
                         curblock->blktype() == ASTBlock::BLK_FINALLY) {
                     /* These should only be popped by an END_FINALLY */
