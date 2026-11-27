@@ -407,6 +407,7 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
 }
 
 static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset);
+static bool is_conditional_suite(const PycRef<ASTBlock>& block);
 
 static std::optional<TestedCondition> find_test_condition(const PycCode& code, PycBuffer source,
                                                           PycModule* mod, int pos, TestedTerm first, int limit,
@@ -418,6 +419,8 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
     TestedTerm term{};
     std::optional<int> loop_head;
     bool looked_for_loop = false;
+    bool looked_for_outer_exit = false;
+    std::optional<int> outer_exit;
     std::optional<TestedCondition> prefix;
     while (condition.terms.size() < 10 && pos < limit && read_next_test(source, mod, pos, term)) {
         if (prefix && pos > prefix->failure)
@@ -478,7 +481,23 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
                 }
             }
             const bool skips_iteration = loop_head && target == *loop_head;
-            const bool valid_failure = skips_iteration || (!in_comprehension && target > pos && target <= limit);
+            if (!looked_for_outer_exit && target > limit && limit >= pos + 3 &&
+                !in_comprehension && is_conditional_suite(blocks.top())) {
+                looked_for_outer_exit = true;
+                // A nested Boolean test can skip the enclosing alternate
+                // via the enclosing guard's own forward separator.
+                const auto exit = forward_destination(code, mod, limit - 3);
+                if (exit && *exit > limit) {
+                    auto probe = source;
+                    int at = pos, op, arg;
+                    while (at < limit - 3)
+                        bc_next(probe, mod, op, arg, at);
+                    if (at == limit - 3)
+                        outer_exit = exit;
+                }
+            }
+            const bool valid_failure = skips_iteration || (!in_comprehension && target > pos &&
+                (target <= limit || (outer_exit && target == *outer_exit)));
             if (!valid_failure || (failure && target != *failure)) {
                 failure.reset();
                 break;
@@ -3063,6 +3082,14 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 threads_to_loop_head(*code, mod, backedge, head);
                         }
                     }
+                    bool closes_outer_guard = false;
+                    if (after < offs && next == Pyc::JUMP_FORWARD_A && backedge == offs - after &&
+                        blocks.size() > 2 && is_conditional_suite(curblock)) {
+                        auto enclosing = blocks;
+                        enclosing.pop();
+                        closes_outer_guard = is_conditional_suite(enclosing.top()) &&
+                            enclosing.top()->end() == after;
+                    }
                     bool closes_handler_guard = false;
                     if (after < offs && next == Pyc::JUMP_FORWARD_A && backedge == offs - after &&
                         is_conditional_suite(curblock) && ends_handlers(after) && blocks.size() > 2) {
@@ -3072,7 +3099,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         closes_handler_guard = handler && handler->blktype() == ASTBlock::BLK_EXCEPT &&
                             handler->get_handler_mismatch() == after;
                     }
-                    if (closes_for_arm || closes_handler_guard ||
+                    if (closes_for_arm || closes_outer_guard || closes_handler_guard ||
                         (after == offs && (pos == offs || redundant_forward ||
                          closes_enclosing_test || (next == Pyc::JUMP_ABSOLUTE_A && backedge < pos)))) {
                         const auto branch = curblock;
