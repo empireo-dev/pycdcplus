@@ -474,18 +474,15 @@ static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
     if (exhausted <= int64_t(alternate) + 3 || exhausted >= bytes->length())
         return {};
 
-    // The alternate is the rest of this iteration. Its last instruction
-    // must be the loop's own backedge, immediately before its VM cleanup.
-    int pos = static_cast<int>(exhausted) - 3, opcode, arg;
-    PycBuffer tail(bytes->value() + pos, 4);
-    bc_next(tail, mod, opcode, arg, pos);
-    if (opcode != Pyc::JUMP_ABSOLUTE_A || arg != head)
+    // Look at the fixed-width Python 2.7 tail only after checking its
+    // opcodes. A false edge of a while can point into another suite,
+    // whose bytes three positions earlier may not start an instruction.
+    const auto* tail = reinterpret_cast<const unsigned char*>(bytes->value() + exhausted - 3);
+    if (Pyc::ByteToOpcode(2, 7, tail[0]) != Pyc::JUMP_ABSOLUTE_A ||
+        Pyc::ByteToOpcode(2, 7, tail[3]) != Pyc::POP_BLOCK ||
+        (tail[1] | (int(tail[2]) << 8)) != head)
         return {};
-    const int join = pos;
-    bc_next(tail, mod, opcode, arg, pos);
-    if (opcode != Pyc::POP_BLOCK)
-        return {};
-    return join;
+    return static_cast<int>(exhausted);
 }
 
 static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset)
