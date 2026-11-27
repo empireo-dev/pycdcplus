@@ -865,6 +865,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     int opcode, operand;
     int curpos = 0;
     int pos = 0;
+    int exhausted_loop_separator = -1;
     int previous_test = -1;
     int line_cursor = 0;
     int line_offset = 0;
@@ -3384,9 +3385,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     const bool empty_elif = mod->verCompare(2, 7) == 0 && block_type == ASTBlock::BLK_ELIF &&
                         curblock->size() == 0 && curblock->end() == pos &&
                         curblock.cast<ASTCondBlock>()->get_join() > pos;
+                    const bool elif_ends_at_loop_exit = curpos == exhausted_loop_separator &&
+                        block_type == ASTBlock::BLK_ELIF && curblock->end() == pos;
                     if (mod->verCompare(2, 7) == 0 && !stack_hist.empty() && blocks.size() > 1 &&
                         (curblock->end() >= pos || curblock->end() == offs) &&
-                        (empty_elif || line_start_at(curpos) != curpos)) {
+                        (empty_elif || elif_ends_at_loop_exit || line_start_at(curpos) != curpos)) {
                         auto enclosing = blocks;
                         const bool same_depth = stack.get_size() == stack_hist.top().get_size();
                         std::size_t children = 0;
@@ -4321,19 +4324,32 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
                 bool loop_has_else = tmp->blktype() == ASTBlock::BLK_FOR && tmp->end() >= pos;
                 if (mod->verCompare(2, 7) == 0 && loop_has_else && tmp->end() > pos &&
-                    tmp->end() <= code->code()->length() - 3 && !source.atEof() &&
-                    line_start_at(pos) != pos) {
+                    tmp->end() <= code->code()->length() - 3 && !source.atEof()) {
                     auto probe = source;
                     int after = pos, next, target;
                     bc_next(probe, mod, next, target, after);
-                    if (next == Pyc::JUMP_ABSOLUTE_A && target < pos) {
+                    if (next == Pyc::JUMP_ABSOLUTE_A) {
                         const auto bytes = code->code();
                         const auto* end = reinterpret_cast<const unsigned char*>(bytes->value() + tmp->end());
-                        // Both the setup target and exhausted path reach the
-                        // same enclosing loop backedge, with no else body.
-                        if (Pyc::ByteToOpcode(2, 7, end[0]) == Pyc::JUMP_ABSOLUTE_A &&
-                            (end[1] | (int(end[2]) << 8)) == target)
-                            loop_has_else = false;
+                        const int head = end[1] | (int(end[2]) << 8);
+                        if (Pyc::ByteToOpcode(2, 7, end[0]) == Pyc::JUMP_ABSOLUTE_A && head < pos &&
+                            threads_to_loop_head(*code, mod, target, head)) {
+                            auto owners = blocks;
+                            while (owners.size() > 1 && (is_conditional_suite(owners.top()) ||
+                                   owners.top()->blktype() == ASTBlock::BLK_ELSE))
+                                owners.pop();
+                            const auto outer = owners.top();
+                            const bool is_outer_iteration = (outer->blktype() == ASTBlock::BLK_FOR &&
+                                outer.cast<ASTIterBlock>()->start() == head) ||
+                                (outer->blktype() == ASTBlock::BLK_WHILE &&
+                                 outer.cast<ASTCondBlock>()->get_loop_start() == head);
+                            // Exhaustion and the setup target both return to
+                            // the enclosing loop, with no loop-else body.
+                            if (is_outer_iteration || (target == head && line_start_at(pos) != pos))
+                                loop_has_else = false;
+                            if (is_outer_iteration)
+                                exhausted_loop_separator = pos;
+                        }
                     }
                 }
                 if (loop_has_else) {
