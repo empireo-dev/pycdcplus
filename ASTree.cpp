@@ -2822,6 +2822,27 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 close_threaded_suites(offs);
 
                 const auto block_type = curblock->blktype();
+                if (mod->verCompare(2, 7) == 0 && offs > pos &&
+                    (is_conditional_suite(curblock) || block_type == ASTBlock::BLK_ELSE) &&
+                    !curblock->is_value_alternate() && line_start_at(curpos) == curpos) {
+                    // An explicit continue can reach the nearest loop through
+                    // a forward jump to its backedge.
+                    for (auto enclosing = blocks; enclosing.size() > 1; ) {
+                        enclosing.pop();
+                        const auto loop = enclosing.top();
+                        if (loop->blktype() == ASTBlock::BLK_FOR) {
+                            const auto iter = loop.cast<ASTIterBlock>();
+                            if (!iter->isComprehension() && threads_to_loop_head(*code, mod, offs, iter->start()))
+                                curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                            break;
+                        }
+                        if (loop->blktype() == ASTBlock::BLK_WHILE) {
+                            if (threads_to_loop_head(*code, mod, offs, loop.cast<ASTCondBlock>()->get_loop_start()))
+                                curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                            break;
+                        }
+                    }
+                }
                 const bool empty_alternate = block_type == ASTBlock::BLK_ELSE &&
                     curblock->size() == 0 && !curblock->is_value_alternate();
                 if (mod->verCompare(2, 7) == 0 && offs >= pos && offs == curblock->end() &&
