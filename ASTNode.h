@@ -75,6 +75,8 @@ public:
     void insert(list_t::const_iterator where, PycRef<ASTNode> node) {
         m_nodes.insert(where, std::move(node));
     }
+    void set_line_gap() { _line_gap = true; }
+    bool has_line_gap() const { return _line_gap; }
 
 protected:
     ASTNodeList(list_t nodes, ASTNode::Type type)
@@ -82,6 +84,7 @@ protected:
 
 private:
     list_t m_nodes;
+    bool _line_gap = false;
 };
 
 

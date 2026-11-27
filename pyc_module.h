@@ -90,6 +90,13 @@ public:
         return !m_fold_branches;
     }
 
+    void prefer_optimizer_gaps() { _preserve_optimizer_gaps = true; }
+    bool has_optimizer_gap() const { return _optimizer_gap_seen; }
+    bool preserve_optimizer_gap() {
+        _optimizer_gap_seen = true;
+        return _preserve_optimizer_gaps;
+    }
+
     static bool isSupportedVersion(int major, int minor);
 
 private:
@@ -100,6 +107,8 @@ private:
     bool m_unicode;
     bool m_fold_branches = false;
     bool m_branch_alternative = false;
+    bool _preserve_optimizer_gaps = false;
+    bool _optimizer_gap_seen = false;
 
     PycRef<PycCode> m_code;
     std::vector<PycRef<PycString>> m_interns;

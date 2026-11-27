@@ -4928,6 +4928,14 @@ void print_formatted_value(PycRef<ASTFormattedValue> formatted_value, PycModule*
 
 static std::unordered_set<ASTNode *> node_seen;
 
+static void print_optimizer_gap(std::ostream& out)
+{
+    // CPython 2.7 skips its peephole pass when its line table contains
+    // a 255-byte delta. A line gap keeps that compilation mode in source.
+    static const std::string gap(255, '\n');
+    out << "# Preserve Python 2.7 code compiled without peephole optimization.\n" << gap;
+}
+
 static void print_condition(const ASTCondBlock& branch, PycModule* mod, std::ostream& pyc_output)
 {
     const auto value = branch.cond();
@@ -5206,12 +5214,18 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
     case ASTNode::NODE_NODELIST:
         {
             cur_indent++;
-            for (const auto& ln : node.cast<ASTNodeList>()->nodes()) {
+            const auto lines = node.cast<ASTNodeList>();
+            bool gap = lines->has_line_gap();
+            for (const auto& ln : lines->nodes()) {
                 if (ln.cast<ASTNode>().type() != ASTNode::NODE_NODELIST) {
                     start_line(cur_indent, pyc_output);
                 }
                 print_src(ln, mod, pyc_output);
                 end_line(pyc_output);
+                if (gap && ln.type() != ASTNode::NODE_GLOBAL && &ln != &lines->nodes().back()) {
+                    print_optimizer_gap(pyc_output);
+                    gap = false;
+                }
             }
             cur_indent--;
         }
@@ -5815,6 +5829,17 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
     PycRef<ASTNode> source = BuildFromCode(code, mod);
 
     PycRef<ASTNodeList> clean = source.cast<ASTNodeList>();
+    const bool preserve_gap = mod->verCompare(2, 7) == 0 &&
+        code->lnTable()->strValue().find(char(0xff)) != std::string::npos &&
+        mod->preserve_optimizer_gap();
+    const bool module_scope = code.isIdent(mod->code());
+    const bool gap_in_lambda = preserve_gap && inLambda;
+    bool module_doc = false;
+    if (preserve_gap && !module_scope) {
+        if (gap_in_lambda)
+            pyc_output << '(';
+        print_optimizer_gap(pyc_output);
+    }
     if (cleanBuild) {
         // The Python compiler adds some stuff that we don't really care
         // about, and would add extra code for re-compilation anyway.
@@ -5858,8 +5883,10 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
                     store->dest().cast<ASTName>()->name()->isEqual("__doc__") &&
                     store->src().type() == ASTNode::NODE_OBJECT) {
                 if (print_docstring(store->src().cast<ASTObject>()->object(),
-                        cur_indent + (code->name()->isEqual("<module>") ? 0 : 1), mod, pyc_output))
+                        cur_indent + (code->name()->isEqual("<module>") ? 0 : 1), mod, pyc_output)) {
                     clean->removeFirst();
+                    module_doc = module_scope;
+                }
             }
         }
         if (clean->nodes().back().type() == ASTNode::NODE_RETURN) {
@@ -5916,6 +5943,12 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         clean->insert(first, new ASTGlobal(code->getGlobals()));
     }
 
+    if (preserve_gap && module_scope) {
+        if (module_doc)
+            print_optimizer_gap(pyc_output);
+        else
+            clean->set_line_gap();
+    }
     if (mod->verCompare(2, 7) == 0 && inLambda && code->name()->isEqual("<lambda>") &&
         clean->nodes().size() > 1) {
         print_src(lambda_expression(clean->nodes()), mod, pyc_output);
@@ -5923,6 +5956,8 @@ void decompyle(PycRef<PycCode> code, PycModule* mod, std::ostream& pyc_output)
         print_src(source, mod, pyc_output);
     }
 
+    if (gap_in_lambda)
+        pyc_output << ')';
     if (!cleanBuild || !part1clean) {
         start_line(cur_indent, pyc_output);
         pyc_output << "# WARNING: Decompyle incomplete\n";
