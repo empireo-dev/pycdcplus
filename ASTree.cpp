@@ -627,6 +627,49 @@ static std::optional<int> forward_destination(const PycCode& code, PycModule* mo
     return {};
 }
 
+// A terminal statement makes its remaining suite unreachable when there
+// is no transfer into that byte range from outside the suite.
+static bool is_unentered_region(const PycCode& code, PycModule* mod, int first, int end)
+{
+    const auto bytes = code.code();
+    if (first < 0 || end <= first || end > bytes->length())
+        return false;
+    PycBuffer source(bytes->value(), bytes->length());
+    bool aligned_end = end == bytes->length();
+    for (int pos = 0; !source.atEof(); ) {
+        const auto at = pos;
+        int op, arg;
+        bc_next(source, mod, op, arg, pos);
+        aligned_end |= at == end;
+        if (at >= first && at < end)
+            continue;
+        int64_t target;
+        switch (op) {
+        case Pyc::JUMP_ABSOLUTE_A:
+        case Pyc::POP_JUMP_IF_FALSE_A:
+        case Pyc::POP_JUMP_IF_TRUE_A:
+        case Pyc::JUMP_IF_FALSE_OR_POP_A:
+        case Pyc::JUMP_IF_TRUE_OR_POP_A:
+        case Pyc::CONTINUE_LOOP_A:
+            target = arg;
+            break;
+        case Pyc::FOR_ITER_A:
+        case Pyc::JUMP_FORWARD_A:
+        case Pyc::SETUP_LOOP_A:
+        case Pyc::SETUP_EXCEPT_A:
+        case Pyc::SETUP_FINALLY_A:
+        case Pyc::SETUP_WITH_A:
+            target = int64_t(pos) + arg;
+            break;
+        default:
+            continue;
+        }
+        if (target >= first && target < end)
+            return false;
+    }
+    return aligned_end;
+}
+
 static bool threads_to_loop_head(const PycCode& code, PycModule* mod, int offset, int head)
 {
     const auto bytes = code.code();
@@ -3169,7 +3212,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_MAIN) {
                     if (operand == 0)
                         break;
-                    throw std::runtime_error("forward jump has no enclosing region");
+                    throw std::runtime_error("forward jump has no enclosing region at " +
+                        code->name()->strValue() + ":" + std::to_string(curpos) + " -> " + std::to_string(int64_t(pos) + operand));
                 }
                 // The inner ternary can finish at the outer true arm's jump.
                 if (mod->verCompare(2, 7) == 0 && operand > 0 &&
@@ -4007,6 +4051,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 PycRef<ASTNode> value = stack.top();
                 stack.pop();
                 curblock->append(new ASTReturn(value));
+
+                if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
+                    curblock->end() > pos + 3 && curblock->end() <= code->code()->length() && !source.atEof()) {
+                    auto probe = source;
+                    int next, arg, after = pos;
+                    bc_next(probe, mod, next, arg, after);
+                    const auto* separator = reinterpret_cast<const unsigned char*>(
+                        code->code()->value() + curblock->end() - 3);
+                    const auto tail = Pyc::ByteToOpcode(2, 7, separator[0]);
+                    if (next != Pyc::JUMP_FORWARD_A && next != Pyc::JUMP_ABSOLUTE_A &&
+                        (tail == Pyc::JUMP_FORWARD_A || tail == Pyc::JUMP_ABSOLUTE_A) &&
+                        is_unentered_region(*code, mod, pos, curblock->end())) {
+                        // An explicit return can be followed by dead source
+                        // in the same arm. Keep that arm until its separator.
+                        break;
+                    }
+                }
 
                 bool terminal_elif_before_parent_jump = false;
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELIF &&
