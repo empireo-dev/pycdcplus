@@ -6288,10 +6288,10 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 }
                 if (same_declaration) {
                     for (const auto& decorator : decorators) {
-                        pyc_output << "\n";
-                        start_line(cur_indent, pyc_output);
                         pyc_output << "@";
                         print_src(decorator, mod, pyc_output);
+                        end_line(pyc_output);
+                        start_line(cur_indent, pyc_output);
                     }
                     print_src(new ASTStore(declaration, dest), mod, pyc_output);
                     break;
@@ -6304,14 +6304,18 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 bool isLambda = false;
 
                 if (strcmp(code_src->name()->value(), "<lambda>") == 0) {
-                    pyc_output << "\n";
-                    start_line(cur_indent, pyc_output);
+                    if (mod->verCompare(2, 7) != 0) {
+                        pyc_output << "\n";
+                        start_line(cur_indent, pyc_output);
+                    }
                     print_src(dest, mod, pyc_output);
                     pyc_output << " = lambda ";
                     isLambda = true;
                 } else {
-                    pyc_output << "\n";
-                    start_line(cur_indent, pyc_output);
+                    if (mod->verCompare(2, 7) != 0) {
+                        pyc_output << "\n";
+                        start_line(cur_indent, pyc_output);
+                    }
                     if (code_src->flags() & PycCode::CO_COROUTINE)
                         pyc_output << "async ";
                     pyc_output << "def ";
@@ -6384,8 +6388,10 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
 
                 inLambda = preLambda;
             } else if (src.type() == ASTNode::NODE_CLASS) {
-                pyc_output << "\n";
-                start_line(cur_indent, pyc_output);
+                if (mod->verCompare(2, 7) != 0) {
+                    pyc_output << "\n";
+                    start_line(cur_indent, pyc_output);
+                }
                 pyc_output << "class ";
                 print_src(dest, mod, pyc_output);
                 PycRef<ASTTuple> bases = src.cast<ASTClass>()->bases().cast<ASTTuple>();
