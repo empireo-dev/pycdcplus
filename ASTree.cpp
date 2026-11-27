@@ -3237,8 +3237,13 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         auto probe = source;
                         int after = pos, next, arg;
                         bc_next(probe, mod, next, arg, after);
-                        while (next == Pyc::JUMP_ABSOLUTE_A && arg == offs && !probe.atEof())
+                        int last_backedge = pos;
+                        while (next == Pyc::JUMP_ABSOLUTE_A && arg == offs) {
+                            last_backedge = after;
+                            if (probe.atEof())
+                                break;
                             bc_next(probe, mod, next, arg, after);
+                        }
                         const auto branch = curblock;
                         nxscriptpp_checked_block_pop(blocks);
                         const auto owner = nxscriptpp_checked_block_top(blocks);
@@ -3265,7 +3270,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 break;
                             }
                         }
-                        if (next == Pyc::POP_BLOCK) {
+                        const bool constant_while_tail = last_backedge > pos &&
+                            owner->blktype() == ASTBlock::BLK_WHILE && owner->end() == last_backedge &&
+                            owner.cast<ASTCondBlock>()->is_unconditional_loop() && line_start_at(curpos) != curpos;
+                        if (next == Pyc::POP_BLOCK || constant_while_tail) {
+                            // A constant-true while has no POP_BLOCK at its last backedge.
                             auto loop = owner;
                             if (owner->blktype() == ASTBlock::BLK_ELSE && owner->end() == after - 1 &&
                                 blocks.size() > 1) {
