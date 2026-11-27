@@ -19,12 +19,14 @@ inline std::string parenthesize_negative(std::string literal)
     return !literal.empty() && literal.front() == '-' ? "(" + literal + ")" : literal;
 }
 
-inline std::string integer(std::int64_t value)
+inline std::string integer(std::int64_t value, bool python2_long = false)
 {
     char buffer[32];
     const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
     if (result.ec != std::errc{}) throw std::runtime_error("cannot render integer constant");
-    return parenthesize_negative(std::string(buffer, result.ptr));
+    std::string literal(buffer, result.ptr);
+    if (python2_long) literal += 'L';
+    return parenthesize_negative(std::move(literal));
 }
 
 inline double parse_float(std::string text)
@@ -113,7 +115,7 @@ inline std::string long_integer(const std::vector<int>& digits, bool negative, b
     return parenthesize_negative(std::string(negative && nonzero ? "-0x" : "0x") + literal + (python2 ? "L" : ""));
 }
 
-inline std::string legacy_int64(const std::vector<int>& words)
+inline std::string legacy_int64(const std::vector<int>& words, bool python2)
 {
     if (words.size() != 4) throw std::runtime_error("invalid legacy 64-bit integer");
     std::uint64_t bits = 0;
@@ -121,7 +123,7 @@ inline std::string legacy_int64(const std::vector<int>& words)
         bits |= std::uint64_t{static_cast<unsigned>(words[i]) & 0xffffu} << (16 * i);
     std::int64_t value;
     std::memcpy(&value, &bits, sizeof(value));
-    // TYPE_INT64 is a Python 2 int, not an explicitly typed marshal long.
-    return integer(value);
+    // CPython 2 unmarshals TYPE_INT64 as long when C long is 32 bits.
+    return integer(value, python2 && sizeof(long) == 4);
 }
 } // namespace nxscriptpp_pycdc
