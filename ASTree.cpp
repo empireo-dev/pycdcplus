@@ -449,27 +449,34 @@ static bool is_conditional_suite(const PycRef<ASTBlock>& block)
     return block->blktype() == ASTBlock::BLK_IF || block->blktype() == ASTBlock::BLK_ELIF;
 }
 
-static std::optional<int> for_tail_join(const PycCode& code, PycModule* mod,
-                                        const PycRef<ASTBlock>& block, int head, int alternate)
+static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
+                                         const PycRef<ASTBlock>& block, int head, int alternate)
 {
-    if (block->blktype() != ASTBlock::BLK_FOR)
-        return {};
-    const auto loop = block.cast<ASTIterBlock>();
-    if (loop->isComprehension() || loop->start() != head)
-        return {};
-
     const auto bytes = code.code();
-    PycBuffer iterator(bytes->value() + head, bytes->length() - head);
-    int pos = head, opcode, arg;
-    bc_next(iterator, mod, opcode, arg, pos);
-    const int64_t exhausted = int64_t(pos) + arg;
-    if (opcode != Pyc::FOR_ITER_A || exhausted <= int64_t(alternate) + 3 ||
-        exhausted >= bytes->length() || exhausted >= loop->end())
+    int64_t exhausted;
+    if (block->blktype() == ASTBlock::BLK_WHILE) {
+        if (block.cast<ASTCondBlock>()->get_loop_start() != head)
+            return {};
+        exhausted = block->end();
+    } else if (block->blktype() == ASTBlock::BLK_FOR) {
+        const auto loop = block.cast<ASTIterBlock>();
+        if (loop->isComprehension() || loop->start() != head)
+            return {};
+        PycBuffer iterator(bytes->value() + head, bytes->length() - head);
+        int pos = head, opcode, arg;
+        bc_next(iterator, mod, opcode, arg, pos);
+        exhausted = int64_t(pos) + arg;
+        if (opcode != Pyc::FOR_ITER_A || exhausted >= loop->end())
+            return {};
+    } else {
+        return {};
+    }
+    if (exhausted <= int64_t(alternate) + 3 || exhausted >= bytes->length())
         return {};
 
     // The alternate is the rest of this iteration. Its last instruction
     // must be the loop's own backedge, immediately before its VM cleanup.
-    pos = static_cast<int>(exhausted) - 3;
+    int pos = static_cast<int>(exhausted) - 3, opcode, arg;
     PycBuffer tail(bytes->value() + pos, 4);
     bc_next(tail, mod, opcode, arg, pos);
     if (opcode != Pyc::JUMP_ABSOLUTE_A || arg != head)
@@ -2532,7 +2539,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const auto parent = enclosing.top();
                         if (is_conditional_suite(parent) && parent->end() == after) {
                             enclosing.pop();
-                            const auto exhaustion = for_tail_join(*code, mod, enclosing.top(), backedge, after);
+                            const auto exhaustion = loop_tail_join(*code, mod, enclosing.top(), backedge, after);
                             // This guard jumps to the loop's last backedge.
                             // The earlier backedge closes the true arm of
                             // the enclosing conditional.
@@ -2581,7 +2588,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const auto branch = curblock;
                         blocks.pop();
                         const auto loop = blocks.top();
-                        if (const auto join = for_tail_join(*code, mod, loop, offs, pos); join && mod->prefer_structured_branch()) {
+                        if (const auto join = loop_tail_join(*code, mod, loop, offs, pos); join && mod->prefer_structured_branch()) {
                             stack = stack_hist.top();
                             loop->append(branch.cast<ASTNode>());
                             curblock = new ASTBlock(ASTBlock::BLK_ELSE, *join);
