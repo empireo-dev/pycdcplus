@@ -2858,6 +2858,29 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         next = Pyc::NOP;
                     const bool redundant_forward = pos < offs && after == offs &&
                         next == Pyc::JUMP_FORWARD_A && backedge == 0;
+                    if (offs > pos && is_conditional_suite(curblock) && curblock->size() != 0 &&
+                        curblock->nodes().back().type() == ASTNode::NODE_KEYWORD &&
+                        curblock->nodes().back().cast<ASTKeyword>()->key() == ASTKeyword::KW_CONTINUE) {
+                        auto padding = source;
+                        int end = pos;
+                        while (end < offs) {
+                            int op, arg;
+                            bc_next(padding, mod, op, arg, end);
+                            if (op != Pyc::JUMP_ABSOLUTE_A && op != Pyc::JUMP_FORWARD_A)
+                                break;
+                            if (end == offs && is_unentered_region(*code, mod, curpos, offs)) {
+                                const auto branch = curblock;
+                                stack_hist.pop();
+                                blocks.pop();
+                                curblock = blocks.top();
+                                curblock->append(branch.cast<ASTNode>());
+                                source = padding;
+                                pos = end;
+                                break;
+                            }
+                        }
+                        if (pos == offs) break;
+                    }
                     bool closes_enclosing_test = false;
                     if (after == offs && next == Pyc::JUMP_ABSOLUTE_A && backedge > offs &&
                         blocks.size() > 1) {
