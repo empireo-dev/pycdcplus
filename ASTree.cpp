@@ -3209,7 +3209,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         nxscriptpp_checked_block_pop(blocks);
                         const auto owner = nxscriptpp_checked_block_top(blocks);
                         const bool owner_separator = is_conditional_suite(owner) && owner->end() == after &&
-                            next == Pyc::JUMP_FORWARD_A && arg == 0 && line_start_at(curpos) != curpos;
+                            next == Pyc::JUMP_FORWARD_A && arg >= 0 &&
+                            arg <= code->code()->length() - after && line_start_at(curpos) != curpos;
                         if (owner_separator) {
                             auto ancestors = blocks;
                             while (ancestors.size() > 1 && (is_conditional_suite(ancestors.top()) ||
@@ -3220,9 +3221,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs) ||
                                 (loop->blktype() == ASTBlock::BLK_WHILE &&
                                  loop.cast<ASTCondBlock>()->get_loop_start() == offs);
-                            if (owned_head) {
+                            if (owned_head && arg <= loop->end() - after) {
                                 // The true suite's backedge is followed by
-                                // the enclosing guard's own tail transfers.
+                                // the enclosing guard's own separator.
                                 stack = stack_hist.top();
                                 stack_hist.pop();
                                 owner->append(branch.cast<ASTNode>());
