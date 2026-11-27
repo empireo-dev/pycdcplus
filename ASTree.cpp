@@ -3105,13 +3105,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             enclosing.top()->end() == after;
                     }
                     bool closes_handler_guard = false;
-                    if (after < offs && next == Pyc::JUMP_FORWARD_A && backedge == offs - after &&
+                    if (after < offs && (next == Pyc::JUMP_FORWARD_A || next == Pyc::JUMP_ABSOLUTE_A) &&
                         is_conditional_suite(curblock) && ends_handlers(after) && blocks.size() > 2) {
                         auto enclosing = blocks;
                         enclosing.pop();
                         const auto handler = enclosing.top().try_cast<ASTCondBlock>();
-                        closes_handler_guard = handler && handler->blktype() == ASTBlock::BLK_EXCEPT &&
-                            handler->get_handler_mismatch() == after;
+                        const int64_t separator = next == Pyc::JUMP_FORWARD_A ? int64_t(after) + backedge : backedge;
+                        if (handler && handler->blktype() == ASTBlock::BLK_EXCEPT &&
+                            handler->get_handler_mismatch() == after &&
+                            separator > after && separator <= code->code()->length()) {
+                            const auto target = forward_destination(*code, mod, offs);
+                            closes_handler_guard = target &&
+                                target == forward_destination(*code, mod, static_cast<int>(separator));
+                        }
                     }
                     if (closes_for_arm || closes_outer_guard || closes_handler_guard ||
                         (after == offs && (pos == offs || redundant_forward ||
