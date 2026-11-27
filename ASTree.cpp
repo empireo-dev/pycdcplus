@@ -368,7 +368,10 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
     TestedTerm term{};
     std::optional<int> loop_head;
     bool looked_for_loop = false;
+    std::optional<TestedCondition> prefix;
     while (condition.terms.size() < 10 && pos < limit && read_next_test(source, mod, pos, term)) {
+        if (prefix && pos > prefix->failure)
+            break;
         condition.terms.push_back(term);
         if (pos >= limit || condition.terms.size() < 3)
             continue;
@@ -419,11 +422,20 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
             condition.operations = compose_test(condition.terms, 0, condition.terms.size(), pos, *failure);
             if (!condition.operations.empty() && (joins_later_test || mod->prefer_structured_branch())) {
                 condition.failure = *failure;
-                return condition;
+                if (prefix) {
+                    if (pos == prefix->failure)
+                        return condition;
+                } else if (*failure > pos && condition.terms.back().taken_when_true) {
+                    // A true edge may already go to the suite while the
+                    // fallthrough evaluates the final term: (a and b) or c or d.
+                    prefix = condition;
+                } else {
+                    return condition;
+                }
             }
         }
     }
-    return {};
+    return prefix;
 }
 
 static PycRef<ASTNode> build_test_expression(const TestedCondition& condition)
