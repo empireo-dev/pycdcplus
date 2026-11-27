@@ -360,11 +360,14 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
 
 static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycModule* mod,
                                                           int pos, TestedTerm first, int limit,
-                                                          std::optional<int> loop_head)
+                                                          const std::stack<PycRef<ASTBlock>>& blocks,
+                                                          bool in_comprehension)
 {
     TestedCondition condition;
     condition.terms.push_back(first);
     TestedTerm term{};
+    std::optional<int> loop_head;
+    bool looked_for_loop = false;
     while (condition.terms.size() < 10 && pos < limit && read_next_test(source, mod, pos, term)) {
         condition.terms.push_back(term);
         if (pos >= limit || condition.terms.size() < 3)
@@ -385,8 +388,28 @@ static std::optional<TestedCondition> find_test_condition(PycBuffer source, PycM
                 joins_later_test |= next != begin;
                 continue;
             }
-            if ((loop_head ? target != *loop_head : target <= pos || target > limit) ||
-                (failure && target != *failure)) {
+            if (target <= pos && !looked_for_loop) {
+                looked_for_loop = true;
+                // Most predicates leave forward. Inspect the owning frames
+                // only when a test actually has a backward edge.
+                for (auto enclosing = blocks; !enclosing.empty(); enclosing.pop()) {
+                    const auto owner = enclosing.top();
+                    if (owner->blktype() == ASTBlock::BLK_FOR) {
+                        loop_head = owner.cast<ASTIterBlock>()->start();
+                        break;
+                    }
+                    if (owner->blktype() == ASTBlock::BLK_WHILE) {
+                        loop_head = owner.cast<ASTCondBlock>()->get_loop_start();
+                        break;
+                    }
+                    if (owner->blktype() != ASTBlock::BLK_IF && owner->blktype() != ASTBlock::BLK_ELIF &&
+                        owner->blktype() != ASTBlock::BLK_ELSE)
+                        break;
+                }
+            }
+            const bool skips_iteration = loop_head && target == *loop_head;
+            const bool valid_failure = skips_iteration || (!in_comprehension && target > pos && target <= limit);
+            if (!valid_failure || (failure && target != *failure)) {
                 failure.reset();
                 break;
             }
@@ -1990,11 +2013,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     filter_conjunctions.empty()) {
                     if (!tested_condition && operand > pos && operand < code->code()->length()) {
                         const int limit = curblock->end() > pos ? curblock->end() : code->code()->length();
-                        std::optional<int> loop_head;
-                        if (in_comprehension)
-                            loop_head = curblock.cast<ASTIterBlock>()->start();
                         tested_condition = find_test_condition(source, mod, pos,
-                            {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit, loop_head);
+                            {curpos, pos, operand, opcode == Pyc::POP_JUMP_IF_TRUE_A}, limit, blocks,
+                            in_comprehension);
                     }
                     if (tested_condition) {
                         if (tested_condition->terms[tested_condition->values.size()].end != pos || stack.empty())
