@@ -6508,13 +6508,22 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
     case ASTNode::NODE_TUPLE:
         {
             PycRef<ASTTuple> tuple = node.cast<ASTTuple>();
-            ASTTuple::value_t values = tuple->values();
+            const auto& values = tuple->values();
             if (tuple->requireParens())
                 pyc_output << "(";
+            const bool wrap = mod->verCompare(2, 7) == 0 && !preserve_offset_gaps &&
+                tuple->requireParens() && values.size() >= 6 &&
+                std::count_if(values.begin(), values.end(), [](const auto& value) {
+                    return value.type() == ASTNode::NODE_TUPLE || value.type() == ASTNode::NODE_CALL;
+                }) >= 4;
             bool first = true;
             for (const auto& val : values) {
                 if (!first)
-                    pyc_output << ", ";
+                    pyc_output << (wrap ? "," : ", ");
+                if (wrap) {
+                    pyc_output << '\n';
+                    start_line(cur_indent + 1, pyc_output);
+                }
                 print_src(val, mod, pyc_output);
                 first = false;
             }
