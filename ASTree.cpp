@@ -2484,8 +2484,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const int op = Pyc::ByteToOpcode(2, 7, suffix[0]);
                         const int arg = suffix[1] | (int(suffix[2]) << 8);
                         const int64_t join = op == Pyc::JUMP_FORWARD_A ? int64_t(alternate) + arg : arg;
-                        if ((op == Pyc::JUMP_FORWARD_A || op == Pyc::JUMP_ABSOLUTE_A) &&
-                            join >= alternate && join < curblock->end()) {
+                        // A terminal raise has no separator jump. Its false
+                        // path still belongs to this alternate until its join.
+                        const bool nested = op == Pyc::RAISE_VARARGS_A ||
+                            ((op == Pyc::JUMP_FORWARD_A || op == Pyc::JUMP_ABSOLUTE_A) &&
+                             join >= alternate && join < curblock->end());
+                        if (nested) {
                             int at = body, next, unused;
                             while (at < alternate - 3)
                                 bc_next(suite, mod, next, unused, at);
