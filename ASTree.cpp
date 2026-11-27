@@ -2956,6 +2956,47 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (offs < pos) {
+                    if (mod->verCompare(2, 7) == 0 && curblock->end() == offs &&
+                        line_start_at(curpos) != curpos && line_start_at(pos) == pos && !source.atEof()) {
+                        auto following = source;
+                        int end = pos, next, arg;
+                        bc_next(following, mod, next, arg, end);
+                        if (next == Pyc::JUMP_ABSOLUTE_A && arg == offs && !following.atEof()) {
+                            bc_next(following, mod, next, arg, end);
+                            const auto destination = next == Pyc::JUMP_FORWARD_A ? int64_t(end) + arg : arg;
+                            if ((next == Pyc::JUMP_FORWARD_A || next == Pyc::JUMP_ABSOLUTE_A) &&
+                                destination >= end && destination <= code->code()->length()) {
+                                auto enclosing = blocks;
+                                std::size_t suites = 0;
+                                while (enclosing.size() > 2 && enclosing.top()->end() == offs &&
+                                       !enclosing.top()->is_value_alternate() &&
+                                       (is_conditional_suite(enclosing.top()) ||
+                                        enclosing.top()->blktype() == ASTBlock::BLK_ELSE)) {
+                                    enclosing.pop();
+                                    ++suites;
+                                }
+                                const auto owner = enclosing.top();
+                                if (suites && stack_hist.size() >= suites && is_conditional_suite(owner) &&
+                                    (owner->end() == destination ||
+                                     (owner->end() >= end && forward_destination(*code, mod, owner->end()) ==
+                                      forward_destination(*code, mod, static_cast<int>(destination))))) {
+                                    // The first backedge ends the inner
+                                    // guards. The source-line continue
+                                    // belongs to their enclosing suite.
+                                    for (; suites; --suites) {
+                                        const auto suite = curblock;
+                                        blocks.pop();
+                                        curblock = blocks.top();
+                                        stack = stack_hist.top();
+                                        stack_hist.pop();
+                                        if (suite->blktype() != ASTBlock::BLK_ELSE || suite->size())
+                                            curblock->append(suite.cast<ASTNode>());
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_EXCEPT &&
                         curblock->end() == pos && line_start_at(curpos) != curpos &&
                         curblock->size() > 0 && curblock->nodes().back().type() == ASTNode::NODE_KEYWORD &&
