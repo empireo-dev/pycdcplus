@@ -2052,6 +2052,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         case Pyc::INSTRUMENTED_POP_JUMP_IF_TRUE_A:
             {
                 const bool tested = opcode == Pyc::POP_JUMP_IF_FALSE_A || opcode == Pyc::POP_JUMP_IF_TRUE_A;
+                const int alternate_join = curblock->end();
+                if (mod->verCompare(2, 7) == 0 && tested && curblock->is_value_alternate() &&
+                    pos < alternate_join && alternate_join <= code->code()->length() - 3 &&
+                    !stack_hist.empty() && stack.get_size() == stack_hist.top().get_size() + 1) {
+                    // CPython threads a test of the false arm through the
+                    // ternary's own test: if x if cond else a and b.
+                    PycBuffer probe(code->code()->value() + alternate_join, code->code()->length() - alternate_join);
+                    int next, dest, at = alternate_join;
+                    bc_next(probe, mod, next, dest, at);
+                    if (next == opcode && dest == operand) {
+                        const auto left = StackPopTop(stack);
+                        value_conditions.push_back({alternate_join, stack.get_size(), left,
+                            opcode == Pyc::POP_JUMP_IF_FALSE_A ? ASTBinary::BIN_LOG_AND : ASTBinary::BIN_LOG_OR,
+                            curblock});
+                        break;
+                    }
+                }
                 const int prior_test = previous_test;
                 if (tested)
                     previous_test = curpos;
