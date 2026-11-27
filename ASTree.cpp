@@ -805,6 +805,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
     };
     if (!hidden_comprehension)
         read_tuple_parameters(code, mod, source, pos);
+    const auto shares_parent_exit = [&](int start, int boundary, int target) {
+        if (boundary < start + 3 || target <= boundary || target > code->code()->length())
+            return false;
+        const auto join = forward_destination(*code, mod, boundary - 3);
+        if (!join || *join < boundary ||
+            join != forward_destination(*code, mod, target))
+            return false;
+        auto probe = source;
+        int at = start, next, arg;
+        while (at < boundary - 3)
+            bc_next(probe, mod, next, arg, at);
+        return at == boundary - 3;
+    };
     const auto close_threaded_suites = [&](int join_target) {
         const auto is_statement_suite = [&](const PycRef<ASTBlock>& suite) {
             return is_conditional_suite(suite) ||
@@ -3547,8 +3560,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         const bool own_join = mod->verCompare(2, 7) == 0 && prev->end() == pos &&
                             offs > pos && offs <= code->code()->length() &&
                             (parent_end == 0 || offs <= parent_end ||
-                             (parent_end < curpos && is_conditional_suite(nxscriptpp_checked_block_top(blocks)) &&
-                              threads_to_loop_head(*code, mod, offs, parent_end)));
+                             (is_conditional_suite(nxscriptpp_checked_block_top(blocks)) &&
+                              ((parent_end < curpos && threads_to_loop_head(*code, mod, offs, parent_end)) ||
+                               (!value_arm && shares_parent_exit(pos, parent_end, offs)))));
                         PycRef<ASTBlock> next = new ASTBlock(ASTBlock::BLK_ELSE,
                             own_join && mod->prefer_structured_branch() ? offs : parent_end);
                         if (value_arm && own_join)
