@@ -1639,7 +1639,10 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                               next == Pyc::STORE_GLOBAL_A || next == Pyc::STORE_NAME_A ||
                               next == Pyc::UNPACK_SEQUENCE_A) && depth == 0) ||
                             (next == Pyc::STORE_ATTR_A && depth == 1) ||
-                            (next == Pyc::STORE_SUBSCR && depth == 2);
+                            (next == Pyc::STORE_SUBSCR && depth == 2) ||
+                            (next == Pyc::STORE_SLICE_0 && depth == 1) ||
+                            ((next == Pyc::STORE_SLICE_1 || next == Pyc::STORE_SLICE_2) && depth == 2) ||
+                            (next == Pyc::STORE_SLICE_3 && depth == 3);
                         break;
                     }
                 }
@@ -4057,7 +4060,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
                 const auto value = StackPopTop(stack);
-                if (!bind_store_target(mod, curblock, value, target))
+                if (bind_store_target(mod, curblock, value, target))
+                    break;
+                if (value.type() == ASTNode::NODE_CHAINSTORE)
+                    append_to_chain_store(value, target, stack, curblock);
+                else
                     curblock->append(new ASTStore(value, target));
             }
             break;
@@ -4073,7 +4080,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
                 const auto value = StackPopTop(stack);
-                if (!bind_store_target(mod, curblock, value, target))
+                if (bind_store_target(mod, curblock, value, target))
+                    break;
+                if (value.type() == ASTNode::NODE_CHAINSTORE)
+                    append_to_chain_store(value, target, stack, curblock);
+                else
                     curblock->append(new ASTStore(value, target));
             }
             break;
@@ -4089,7 +4100,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
                 const auto value = StackPopTop(stack);
-                if (!bind_store_target(mod, curblock, value, target))
+                if (bind_store_target(mod, curblock, value, target))
+                    break;
+                if (value.type() == ASTNode::NODE_CHAINSTORE)
+                    append_to_chain_store(value, target, stack, curblock);
+                else
                     curblock->append(new ASTStore(value, target));
             }
             break;
@@ -4107,7 +4122,11 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     break;
                 }
                 const auto value = StackPopTop(stack);
-                if (!bind_store_target(mod, curblock, value, target))
+                if (bind_store_target(mod, curblock, value, target))
+                    break;
+                if (value.type() == ASTNode::NODE_CHAINSTORE)
+                    append_to_chain_store(value, target, stack, curblock);
+                else
                     curblock->append(new ASTStore(value, target));
             }
             break;
