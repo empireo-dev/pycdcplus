@@ -3968,6 +3968,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     std::size_t open_suites = 0;
                     std::size_t snapshots = 0;
                     bool completed_exception_else = false;
+                    bool closes_finally = false;
                     while (is_conditional_suite(enclosing.top()) ||
                            enclosing.top()->blktype() == ASTBlock::BLK_ELSE) {
                         const auto suite = enclosing.top();
@@ -3981,6 +3982,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 enclosing.pop();
                                 ++open_suites;
                                 completed_exception_else = true;
+                            } else if (handler && handler->hasFinally() && !source.atEof()) {
+                                auto probe = source;
+                                int next, arg, after = pos;
+                                bc_next(probe, mod, next, arg, after);
+                                if (next == Pyc::LOAD_CONST_A && after == handler->finally() &&
+                                    code->getConst(arg) == Pyc_None) {
+                                    // The outer else owns this POP_BLOCK.
+                                    // Only complete the inner source suites here.
+                                    --open_suites;
+                                    --snapshots;
+                                    closes_finally = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -4005,7 +4019,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                     // Only real VM blocks consume POP_BLOCK. Finish any
                     // parser-only suites whose enclosing block exits here.
-                    if ((closes_try || (!completed_exception_else && (closes_for || closes_while))) &&
+                    if ((closes_try || closes_finally ||
+                         (!completed_exception_else && (closes_for || closes_while))) &&
                         stack_hist.size() >= snapshots) {
                         for (; open_suites > 0; --open_suites) {
                             const auto suite = curblock;
