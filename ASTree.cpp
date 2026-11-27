@@ -2696,22 +2696,42 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 }
 
                 if (offs < pos) {
-                    if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
-                        curblock->end() == pos && !stack_hist.empty() && blocks.size() > 1 &&
-                        curblock->size() != 0 && stack.get_size() == stack_hist.top().get_size() &&
-                        line_start_at(curpos) != curpos) {
-                        const auto branch = curblock;
-                        blocks.pop();
-                        const auto loop = blocks.top();
-                        if (const auto join = loop_tail_join(*code, mod, loop, offs, pos); join && mod->prefer_structured_branch()) {
-                            stack = stack_hist.top();
-                            loop->append(branch.cast<ASTNode>());
-                            curblock = new ASTBlock(ASTBlock::BLK_ELSE, *join);
-                            curblock->init(ASTCondBlock::PRE_POPPED);
-                            blocks.push(curblock);
-                            break;
+                    if (mod->verCompare(2, 7) == 0 && curblock->end() == pos && !stack_hist.empty() &&
+                        blocks.size() > 1 && line_start_at(curpos) != curpos) {
+                        auto enclosing = blocks;
+                        const bool same_depth = stack.get_size() == stack_hist.top().get_size();
+                        std::size_t child_alternates = 0;
+                        while (enclosing.size() > 2 && enclosing.top()->blktype() == ASTBlock::BLK_ELSE &&
+                               enclosing.top()->end() == pos && !enclosing.top()->is_value_alternate()) {
+                            enclosing.pop();
+                            ++child_alternates;
                         }
-                        blocks.push(branch);
+                        const auto branch = enclosing.top();
+                        if (mod->prefer_structured_branch() && is_conditional_suite(branch) &&
+                            branch->end() == pos && (branch->size() != 0 || child_alternates) &&
+                            enclosing.size() > 1 && same_depth && stack_hist.size() > child_alternates) {
+                            enclosing.pop();
+                            const auto loop = enclosing.top();
+                            if (const auto join = loop_tail_join(*code, mod, loop, offs, pos)) {
+                                // An inner alternate and the enclosing true
+                                // suite can share this threaded separator.
+                                for (; child_alternates > 0; --child_alternates) {
+                                    const auto alternate = curblock;
+                                    blocks.pop();
+                                    curblock = blocks.top();
+                                    stack = stack_hist.top();
+                                    stack_hist.pop();
+                                    curblock->append(alternate.cast<ASTNode>());
+                                }
+                                blocks.pop();
+                                stack = stack_hist.top();
+                                loop->append(branch.cast<ASTNode>());
+                                curblock = new ASTBlock(ASTBlock::BLK_ELSE, *join);
+                                curblock->init(ASTCondBlock::PRE_POPPED);
+                                blocks.push(curblock);
+                                break;
+                            }
+                        }
                     }
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
                         curblock->blktype() == ASTBlock::BLK_CONTAINER) {
