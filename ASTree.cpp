@@ -3425,29 +3425,62 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             }
                         }
                     } else if (curblock->blktype() == ASTBlock::BLK_ELSE) {
+                        bool explicit_continue = false;
+                        bool shared_continue = false;
                         if (mod->verCompare(2, 7) == 0 && line_start_at(curpos) == curpos) {
                             for (auto enclosing = blocks; enclosing.size() > 1; ) {
                                 enclosing.pop();
                                 const auto loop = enclosing.top();
                                 if (loop->blktype() == ASTBlock::BLK_FOR) {
                                     const auto iter = loop.cast<ASTIterBlock>();
-                                    if (!iter->isComprehension() && iter->start() == offs)
-                                        curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                                    explicit_continue = !iter->isComprehension() && iter->start() == offs;
                                     break;
                                 }
                                 if (loop->blktype() == ASTBlock::BLK_WHILE) {
-                                    if (loop.cast<ASTCondBlock>()->get_loop_start() == offs)
-                                        curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
+                                    explicit_continue = loop.cast<ASTCondBlock>()->get_loop_start() == offs;
                                     break;
                                 }
                             }
                         }
+                        if (explicit_continue && blocks.size() > 2 && !curblock->is_value_alternate() &&
+                            !source.atEof()) {
+                            auto probe = source;
+                            int at = pos, next, arg;
+                            bc_next(probe, mod, next, arg, at);
+                            auto enclosing = blocks;
+                            enclosing.pop();
+                            const auto owner = enclosing.top();
+                            if (next == Pyc::JUMP_FORWARD_A && arg == 0 && is_conditional_suite(owner) &&
+                                owner->end() == at && curblock->end() == at && owner->size()) {
+                                const auto preceding = owner->nodes().back().try_cast<ASTCondBlock>();
+                                if (preceding && is_conditional_suite(preceding.cast<ASTBlock>()) &&
+                                    preceding->get_body_start() >= 0 && preceding->end() <= curpos) {
+                                    const auto bytes = code->code();
+                                    int offset = preceding->get_body_start();
+                                    if (offset < preceding->end()) {
+                                        PycBuffer arm(bytes->value() + offset, bytes->length() - offset);
+                                        while (offset < preceding->end()) {
+                                            bc_next(arm, mod, next, arg, offset);
+                                            if (next == Pyc::JUMP_ABSOLUTE_A && arg == curpos) {
+                                                // Both arms reach this source-line continue.
+                                                shared_continue = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (explicit_continue && !shared_continue)
+                            curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
                         stack = stack_hist.top();
                         stack_hist.pop();
 
                         nxscriptpp_checked_block_pop(blocks);
                         nxscriptpp_checked_block_top(blocks)->append(curblock.cast<ASTNode>());
                         curblock = nxscriptpp_checked_block_top(blocks);
+                        if (shared_continue)
+                            curblock->append(new ASTKeyword(ASTKeyword::KW_CONTINUE));
 
                         if (curblock->blktype() == ASTBlock::BLK_CONTAINER
                                 && !curblock.cast<ASTContainerBlock>()->hasFinally()) {
