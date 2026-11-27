@@ -4102,11 +4102,19 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     !source.atEof()) {
                     const int mismatch = curblock.cast<ASTCondBlock>()->get_handler_mismatch();
                     if (mismatch > pos && (begins_handler(mismatch) || ends_handlers(mismatch))) {
-                        const auto next = Pyc::ByteToOpcode(2, 7,
-                            static_cast<unsigned char>(code->code()->value()[pos]));
-                        if (next != Pyc::JUMP_ABSOLUTE_A && next != Pyc::JUMP_FORWARD_A &&
-                            is_unentered_region(*code, mod, pos, mismatch))
+                        auto probe = source;
+                        int after = pos, next, arg;
+                        bc_next(probe, mod, next, arg, after);
+                        const bool jump = next == Pyc::JUMP_ABSOLUTE_A || next == Pyc::JUMP_FORWARD_A;
+                        if (!jump && is_unentered_region(*code, mod, pos, mismatch))
                             break;
+                        if (jump && after == mismatch && begins_handler(mismatch) &&
+                            is_unentered_region(*code, mod, pos, mismatch)) {
+                            // The handler's unreachable normal exit must
+                            // leave the next exception match intact.
+                            source = probe;
+                            pos = after;
+                        }
                     }
                 }
 
