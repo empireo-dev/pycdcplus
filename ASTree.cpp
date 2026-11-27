@@ -4368,6 +4368,20 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     }
                 }
 
+                if (mod->verCompare(2, 7) == 0 && is_conditional_suite(curblock) &&
+                    curblock->end() > pos && curblock->end() <= code->code()->length() && !source.atEof()) {
+                    auto probe = source;
+                    int next, arg, after = pos;
+                    bc_next(probe, mod, next, arg, after);
+                    const int64_t target = next == Pyc::JUMP_FORWARD_A ? int64_t(after) + arg : arg;
+                    if (after == curblock->end() && target > after && target <= code->code()->length() &&
+                        (next == Pyc::JUMP_FORWARD_A || next == Pyc::JUMP_ABSOLUTE_A)) {
+                        // The return ends the true suite. Its dead jump still
+                        // separates the live alternate from the outer suite.
+                        break;
+                    }
+                }
+
                 bool terminal_elif_before_parent_jump = false;
                 if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELIF &&
                     curblock->end() > pos && blocks.size() > 2 && !source.atEof()) {
