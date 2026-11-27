@@ -2951,7 +2951,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             bc_next(padding, mod, op, arg, end);
                             if (op != Pyc::JUMP_ABSOLUTE_A && op != Pyc::JUMP_FORWARD_A)
                                 break;
-                            if (end == offs && is_unentered_region(*code, mod, curpos, offs)) {
+                            if (end == offs && is_unentered_region(*code, mod, curpos, offs) &&
+                                mod->render_explicit_continue()) {
                                 const auto branch = curblock;
                                 stack_hist.pop();
                                 blocks.pop();
