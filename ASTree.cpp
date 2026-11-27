@@ -912,27 +912,6 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             bc_next(probe, mod, next, arg, after);
             int target_operands = -1;
             switch (next) {
-            case Pyc::LOAD_CONST_A:
-            case Pyc::LOAD_FAST_A:
-            case Pyc::LOAD_NAME_A:
-            case Pyc::LOAD_GLOBAL_A:
-            case Pyc::LOAD_DEREF_A:
-                ++loaded;
-                break;
-            case Pyc::LOAD_ATTR_A:
-                if (loaded == 0)
-                    return false;
-                break;
-            case Pyc::BINARY_SUBSCR:
-                if (loaded < 2)
-                    return false;
-                --loaded;
-                break;
-            case Pyc::BUILD_TUPLE_A:
-                if (arg < 0 || arg > loaded)
-                    return false;
-                loaded += 1 - arg;
-                break;
             case Pyc::STORE_FAST_A:
             case Pyc::STORE_NAME_A:
             case Pyc::STORE_GLOBAL_A:
@@ -952,7 +931,9 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                 target_operands = 3;
                 break;
             default:
-                return false;
+                if (!scan_value_opcode(next, arg, loaded))
+                    return false;
+                break;
             }
             if (target_operands >= 0) {
                 if (loaded != target_operands)
