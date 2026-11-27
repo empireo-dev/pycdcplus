@@ -2860,6 +2860,34 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                             }
                         }
                     }
+                    if (mod->verCompare(2, 7) == 0 && curblock->blktype() == ASTBlock::BLK_ELSE &&
+                        curblock->size() == 0 && !curblock->is_value_alternate() &&
+                        blocks.size() >= 4 && stack_hist.size() >= 2 && !source.atEof() &&
+                        Pyc::ByteToOpcode(2, 7,
+                            static_cast<unsigned char>(code->code()->value()[pos])) == Pyc::END_FINALLY) {
+                        auto enclosing = blocks;
+                        enclosing.pop();
+                        const auto handler = enclosing.top().try_cast<ASTCondBlock>();
+                        enclosing.pop();
+                        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+                        enclosing.pop();
+                        const int success = pos + 1;
+                        if (handler && handler->blktype() == ASTBlock::BLK_EXCEPT && container &&
+                            !container->hasFinally() && container->end() == success &&
+                            curblock->end() == success) {
+                            const auto loop = enclosing.top();
+                            if (const auto exit = loop_tail_join(*code, mod, loop, offs, success)) {
+                                // The handler rejoins the loop. Only the
+                                // successful try enters the subsequent else.
+                                handler->setEnd(*exit - 3);
+                                stack = stack_hist.top();
+                                stack_hist.pop();
+                                blocks.pop();
+                                curblock = handler;
+                                break;
+                            }
+                        }
+                    }
                     if (mod->verCompare(2, 7) == 0 && blocks.size() > 1 &&
                         (curblock->blktype() == ASTBlock::BLK_IF || curblock->blktype() == ASTBlock::BLK_ELIF) &&
                         curblock->end() == offs && !stack_hist.empty()) {
@@ -3958,6 +3986,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     nxscriptpp_checked_block_pop(blocks);
                     curblock = nxscriptpp_checked_block_top(blocks);
                     curblock->append(prev.cast<ASTNode>());
+                    if (mod->verCompare(2, 7) == 0 && prev->blktype() == ASTBlock::BLK_ELSE &&
+                        prev->end() == pos) {
+                        const auto container = curblock.try_cast<ASTContainerBlock>();
+                        if (container && container->hasExcept() && !container->hasFinally()) {
+                            blocks.pop();
+                            curblock = blocks.top();
+                            curblock->append(container.cast<ASTNode>());
+                        }
+                    }
 
                     // nxscriptpp: preserve alternate-branch instruction.
                     if (mod->majorVer() == 2 && mod->minorVer() == 7) {
