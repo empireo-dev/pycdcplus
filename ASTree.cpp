@@ -1082,6 +1082,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         handler->setEnd(static_cast<int>(target));
         return true;
     };
+    const auto zero_separator = [&](int from, int64_t target) {
+        if (from < 0 || target != int64_t(from) + 3 || target > code->code()->length())
+            return false;
+        const auto* jump = reinterpret_cast<const unsigned char*>(code->code()->value() + from);
+        return Pyc::ByteToOpcode(2, 7, jump[0]) == Pyc::JUMP_FORWARD_A && jump[1] == 0 && jump[2] == 0;
+    };
     const auto finish_try_else_in_guard = [&](int64_t target) {
         if (mod->verCompare(2, 7) != 0 || curblock->blktype() != ASTBlock::BLK_ELSE ||
             curblock->is_value_alternate() || target < 0 || target > code->code()->length() ||
@@ -1097,7 +1103,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
             enclosing.pop();
         const auto guard = enclosing.top();
         if (!container || !container->hasExcept() || container->hasFinally() ||
-            !is_conditional_suite(guard) || guard->end() != pos)
+            !is_conditional_suite(guard) || (guard->end() != pos &&
+             !(curblock->end() == pos && guard->end() == target && zero_separator(pos, target))))
             return;
 
         if (target < pos) {
@@ -4559,14 +4566,16 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     auto probe = source;
                     int next, arg, after = pos;
                     bc_next(probe, mod, next, arg, after);
-                    if (next == Pyc::JUMP_FORWARD_A && arg == 0 && after == curblock->end() &&
-                        blocks.size() >= 4) {
+                    if ((next == Pyc::JUMP_FORWARD_A || next == Pyc::JUMP_ABSOLUTE_A) &&
+                        after == curblock->end() && blocks.size() >= 4) {
+                        const int64_t target = next == Pyc::JUMP_FORWARD_A ? int64_t(after) + arg : arg;
                         auto enclosing = blocks;
                         enclosing.pop();
                         const auto container = enclosing.top().try_cast<ASTContainerBlock>();
                         enclosing.pop();
                         if (container && container->hasExcept() && !container->hasFinally() &&
-                            is_conditional_suite(enclosing.top()) && enclosing.top()->end() == after)
+                            is_conditional_suite(enclosing.top()) && enclosing.top()->end() == target &&
+                            (target == after || zero_separator(after, target)))
                             break;
                     }
                     if (next != Pyc::JUMP_FORWARD_A && next != Pyc::JUMP_ABSOLUTE_A &&
