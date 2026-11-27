@@ -96,13 +96,15 @@ private:
 
 class ASTChainStore : public ASTNodeList {
 public:
-    ASTChainStore(list_t nodes, PycRef<ASTNode> src)
-        : ASTNodeList(nodes, NODE_CHAINSTORE), m_src(std::move(src)) { }
-    
+    ASTChainStore(list_t nodes, PycRef<ASTNode> src, int base = -1)
+        : ASTNodeList(nodes, NODE_CHAINSTORE), m_src(std::move(src)), m_base(base) { }
+
     PycRef<ASTNode> src() const { return m_src; }
+    int stack_base() const { return m_base; }
 
 private:
     PycRef<ASTNode> m_src;
+    int m_base;
 };
 
 

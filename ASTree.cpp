@@ -1566,7 +1566,25 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         }
                     }
                 }
-                if (stack.top().type() == PycObject::TYPE_NULL) {
+                bool duplicates_none_for_store = false;
+                if (mod->verCompare(2, 7) == 0 && !stack.empty() && !stack.top()) {
+                    auto probe = source;
+                    int at = pos, depth = 0;
+                    for (unsigned scanned = 0; scanned < 24 && !probe.atEof(); ++scanned) {
+                        int next, arg;
+                        bc_next(probe, mod, next, arg, at);
+                        if (scan_value_opcode(next, arg, depth))
+                            continue;
+                        duplicates_none_for_store =
+                            ((next == Pyc::STORE_FAST_A || next == Pyc::STORE_DEREF_A ||
+                              next == Pyc::STORE_GLOBAL_A || next == Pyc::STORE_NAME_A ||
+                              next == Pyc::UNPACK_SEQUENCE_A) && depth == 0) ||
+                            (next == Pyc::STORE_ATTR_A && depth == 1) ||
+                            (next == Pyc::STORE_SUBSCR && depth == 2);
+                        break;
+                    }
+                }
+                if (stack.top().type() == PycObject::TYPE_NULL && !duplicates_none_for_store) {
                     stack.push(stack.top());
                 } else if (stack.top().type() == ASTNode::NODE_CHAINSTORE) {
                     auto chainstore = stack.top();
@@ -1574,9 +1592,12 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     stack.push(stack.top());
                     stack.push(chainstore);
                 } else {
+                    // Track the base explicitly for None, which is also
+                    // used as an empty AST stack slot.
+                    const int base = duplicates_none_for_store ? stack.get_size() - 1 : -1;
                     stack.push(stack.top());
                     ASTNodeList::list_t targets;
-                    stack.push(new ASTChainStore(targets, stack.top()));
+                    stack.push(new ASTChainStore(targets, stack.top(), base));
                 }
             }
             break;
@@ -4359,8 +4380,10 @@ static void append_to_chain_store(const PycRef<ASTNode> &chainStore,
         PycRef<ASTNode> item, FastStack& stack, const PycRef<ASTBlock>& curblock)
 {
     stack.pop();    // ignore identical source object.
-    chainStore.cast<ASTChainStore>()->append(item);
-    if (stack.top().type() == PycObject::TYPE_NULL) {
+    const auto chain = chainStore.cast<ASTChainStore>();
+    chain->append(item);
+    const int base = chain->stack_base();
+    if (base >= 0 ? stack.get_size() <= base : stack.top().type() == PycObject::TYPE_NULL) {
         curblock->append(chainStore);
     } else {
         stack.push(chainStore);
