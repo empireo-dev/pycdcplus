@@ -624,8 +624,10 @@ static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
     return static_cast<int>(exhausted);
 }
 
+static bool threads_to_loop_head(const PycCode& code, PycModule* mod, int offset, int head);
+
 // CPython 2.7 drops both the test and POP_BLOCK for a constant-true
-// while. Its final backedge may precede the enclosing if's separator.
+// while. Its final backedge may precede the enclosing suite's separator.
 static std::optional<int> unconditional_loop_end(const PycCode& code, PycModule* mod,
                                                  PycBuffer body, int head, int setup_exit,
                                                  const PycRef<ASTBlock>& owner)
@@ -641,7 +643,9 @@ static std::optional<int> unconditional_loop_end(const PycCode& code, PycModule*
     int end = setup_exit;
     if (!final_backedge(end)) {
         const int alternate = owner->end();
-        if (!is_conditional_suite(owner) || alternate > setup_exit || alternate < 3 ||
+        const bool statement_suite = is_conditional_suite(owner) ||
+            (owner->blktype() == ASTBlock::BLK_ELSE && !owner->is_value_alternate());
+        if (!statement_suite || alternate > setup_exit || alternate < 3 ||
             alternate > bytes->length() || !final_backedge(alternate - 3))
             return {};
         end = alternate - 3;
@@ -651,8 +655,10 @@ static std::optional<int> unconditional_loop_end(const PycCode& code, PycModule*
         PycBuffer separator(bytes->value() + end, 3);
         int at = end, op, arg;
         bc_next(separator, mod, op, arg, at);
-        if (!((op == Pyc::JUMP_FORWARD_A && int64_t(at) + arg == setup_exit) ||
-              (op == Pyc::JUMP_ABSOLUTE_A && arg == setup_exit)))
+        const int64_t exit = op == Pyc::JUMP_FORWARD_A ? int64_t(at) + arg : arg;
+        const bool shares_loop_exit = op == Pyc::JUMP_ABSOLUTE_A && arg < head &&
+            threads_to_loop_head(code, mod, setup_exit, arg);
+        if (exit != setup_exit && !shares_loop_exit)
             return {};
     }
 
