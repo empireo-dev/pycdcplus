@@ -273,6 +273,12 @@ static std::vector<TestOperation> compose_test(const std::vector<TestedTerm>& te
 
 static bool scan_value_opcode(int opcode, int arg, int& depth)
 {
+    const auto apply_stack_effect = [&](int consumed) {
+        if (consumed < 0 || consumed > depth)
+            return false;
+        depth -= consumed - 1;
+        return true;
+    };
     switch (opcode) {
     case Pyc::LOAD_NAME_A:
     case Pyc::LOAD_GLOBAL_A:
@@ -286,6 +292,8 @@ static bool scan_value_opcode(int opcode, int arg, int& depth)
     case Pyc::UNARY_NEGATIVE:
     case Pyc::UNARY_POSITIVE:
     case Pyc::UNARY_INVERT:
+    case Pyc::UNARY_CONVERT:
+    case Pyc::SLICE_0:
         return depth >= 1;
     case Pyc::COMPARE_OP_A:
     case Pyc::BINARY_SUBSCR:
@@ -302,16 +310,27 @@ static bool scan_value_opcode(int opcode, int arg, int& depth)
     case Pyc::BINARY_XOR:
     case Pyc::BINARY_LSHIFT:
     case Pyc::BINARY_RSHIFT:
-        if (depth < 2)
-            return false;
-        --depth;
-        return true;
-    case Pyc::CALL_FUNCTION_A: {
-        const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8);
-        if (consumed > depth)
-            return false;
-        depth -= consumed - 1;
-        return true;
+    case Pyc::SLICE_1:
+    case Pyc::SLICE_2:
+        return apply_stack_effect(2);
+    case Pyc::SLICE_3:
+    case Pyc::STORE_MAP:
+        return apply_stack_effect(3);
+    case Pyc::BUILD_LIST_A:
+    case Pyc::BUILD_TUPLE_A:
+    case Pyc::BUILD_SET_A:
+    case Pyc::BUILD_SLICE_A:
+        return apply_stack_effect(arg);
+    case Pyc::BUILD_MAP_A:
+        return apply_stack_effect(0);
+    case Pyc::CALL_FUNCTION_A:
+    case Pyc::CALL_FUNCTION_VAR_A:
+    case Pyc::CALL_FUNCTION_KW_A:
+    case Pyc::CALL_FUNCTION_VAR_KW_A: {
+        const int extras = (opcode == Pyc::CALL_FUNCTION_VAR_KW_A) ? 2 :
+            (opcode == Pyc::CALL_FUNCTION_A ? 0 : 1);
+        const int consumed = 1 + (arg & 0xff) + 2 * (arg >> 8) + extras;
+        return apply_stack_effect(consumed);
     }
     default:
         return false;
