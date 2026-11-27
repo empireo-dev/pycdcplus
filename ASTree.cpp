@@ -3236,7 +3236,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                     blocks.push(alternate);
                     curblock = alternate;
                 }
-                if (tmp->blktype() == ASTBlock::BLK_FOR && tmp->end() >= pos) {
+                bool loop_has_else = tmp->blktype() == ASTBlock::BLK_FOR && tmp->end() >= pos;
+                if (mod->verCompare(2, 7) == 0 && loop_has_else && tmp->end() > pos &&
+                    tmp->end() <= code->code()->length() - 3 && !source.atEof()) {
+                    auto probe = source;
+                    int after = pos, next, target;
+                    bc_next(probe, mod, next, target, after);
+                    if (next == Pyc::JUMP_ABSOLUTE_A && target < pos) {
+                        const auto bytes = code->code();
+                        const auto* end = reinterpret_cast<const unsigned char*>(bytes->value() + tmp->end());
+                        // Both the setup target and exhausted path reach the
+                        // same enclosing loop backedge, with no else body.
+                        if (Pyc::ByteToOpcode(2, 7, end[0]) == Pyc::JUMP_ABSOLUTE_A &&
+                            (end[1] | (int(end[2]) << 8)) == target)
+                            loop_has_else = false;
+                    }
+                }
+                if (loop_has_else) {
                     stack_hist.push(stack);
 
                     PycRef<ASTBlock> blkelse = new ASTBlock(ASTBlock::BLK_ELSE, tmp->end());
