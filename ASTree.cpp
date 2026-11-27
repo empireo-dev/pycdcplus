@@ -440,6 +440,9 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
 
 static std::optional<int> forward_destination(const PycCode& code, PycModule* mod, int offset);
 static bool is_conditional_suite(const PycRef<ASTBlock>& block);
+static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
+                                         const PycRef<ASTBlock>& block, int head, int alternate);
+static bool threads_to_loop_head(const PycCode& code, PycModule* mod, int offset, int head);
 
 static std::optional<TestedCondition> find_test_condition(const PycCode& code, PycBuffer source,
                                                           PycModule* mod, int pos, TestedTerm first, int limit,
@@ -450,6 +453,7 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
     condition.terms.push_back(first);
     TestedTerm term{};
     std::optional<int> loop_head;
+    PycRef<ASTBlock> loop;
     bool looked_for_loop = false;
     bool looked_for_outer_exit = false;
     std::optional<int> outer_exit;
@@ -493,17 +497,19 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
                 joins_later_test |= next != begin;
                 continue;
             }
-            if (target <= pos && !looked_for_loop) {
+            if ((target <= pos || target > limit) && !looked_for_loop) {
                 looked_for_loop = true;
-                // Most predicates leave forward. Inspect the owning frames
-                // only when a test actually has a backward edge.
+                // A test can leave the enclosing arm directly or through a
+                // jump that returns to the active loop head.
                 for (auto enclosing = blocks; !enclosing.empty(); enclosing.pop()) {
                     const auto owner = enclosing.top();
                     if (owner->blktype() == ASTBlock::BLK_FOR) {
+                        loop = owner;
                         loop_head = owner.cast<ASTIterBlock>()->start();
                         break;
                     }
                     if (owner->blktype() == ASTBlock::BLK_WHILE) {
+                        loop = owner;
                         loop_head = owner.cast<ASTCondBlock>()->get_loop_start();
                         break;
                     }
@@ -519,17 +525,22 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
                 // A nested Boolean test can skip the enclosing alternate
                 // via the enclosing guard's own forward separator.
                 const auto exit = forward_destination(code, mod, limit - 3);
-                if (exit && *exit > limit) {
+                const auto exhaustion = loop_head ? loop_tail_join(code, mod, loop, *loop_head, limit) : std::nullopt;
+                const bool loop_separator = exhaustion && target < *exhaustion &&
+                    threads_to_loop_head(code, mod, limit - 3, *loop_head) &&
+                    threads_to_loop_head(code, mod, target, *loop_head);
+                if ((exit && *exit > limit) || loop_separator) {
                     auto probe = source;
                     int at = pos, op, arg;
                     while (at < limit - 3)
                         bc_next(probe, mod, op, arg, at);
                     if (at == limit - 3)
-                        outer_exit = exit;
+                        outer_exit = loop_separator ? std::optional<int>(target) : exit;
                 }
             }
             const bool valid_failure = skips_iteration || (!in_comprehension && target > pos &&
-                (target <= limit || (outer_exit && forward_destination(code, mod, target) == outer_exit)));
+                (target <= limit || outer_exit == target ||
+                 (outer_exit && forward_destination(code, mod, target) == outer_exit)));
             if (!valid_failure || (failure && target != *failure)) {
                 failure.reset();
                 break;
@@ -623,8 +634,6 @@ static std::optional<int> loop_tail_join(const PycCode& code, PycModule* mod,
         return {};
     return static_cast<int>(exhausted);
 }
-
-static bool threads_to_loop_head(const PycCode& code, PycModule* mod, int offset, int head);
 
 // CPython 2.7 drops both the test and POP_BLOCK for a constant-true
 // while. Its final backedge may precede the enclosing suite's separator.
