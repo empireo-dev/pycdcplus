@@ -359,16 +359,44 @@ static bool read_next_test(PycBuffer& source, PycModule* mod, int& pos, TestedTe
 {
     term.start = pos;
     int operands = 0;
+    int comparison_cleanup = -1;
     for (int scanned = 0; scanned < 24 && !source.atEof(); ++scanned) {
         int opcode, arg;
         bc_next(source, mod, opcode, arg, pos);
         switch (opcode) {
+        case Pyc::DUP_TOP: {
+            if (operands < 2)
+                return false;
+            int rotate, compare, test, cleanup, unused;
+            bc_next(source, mod, rotate, unused, pos);
+            bc_next(source, mod, compare, arg, pos);
+            if (rotate != Pyc::ROT_THREE || compare != Pyc::COMPARE_OP_A || arg >= ASTCompare::CMP_EXCEPTION)
+                return false;
+            bc_next(source, mod, test, cleanup, pos);
+            if (test != Pyc::JUMP_IF_FALSE_OR_POP_A || cleanup <= pos ||
+                (comparison_cleanup >= 0 && comparison_cleanup != cleanup))
+                return false;
+            comparison_cleanup = cleanup;
+            --operands;
+            break;
+        }
+        case Pyc::JUMP_FORWARD_A: {
+            if (pos != comparison_cleanup || arg != 2)
+                return false;
+            int rotate, pop, unused;
+            bc_next(source, mod, rotate, unused, pos);
+            bc_next(source, mod, pop, unused, pos);
+            if (rotate != Pyc::ROT_TWO || pop != Pyc::POP_TOP)
+                return false;
+            comparison_cleanup = -1;
+            break;
+        }
         case Pyc::POP_JUMP_IF_FALSE_A:
         case Pyc::POP_JUMP_IF_TRUE_A:
             term.end = pos;
             term.taken = arg;
             term.taken_when_true = opcode == Pyc::POP_JUMP_IF_TRUE_A;
-            return operands == 1 && term.taken != term.end;
+            return operands == 1 && comparison_cleanup < 0 && term.taken != term.end;
         default:
             if (!scan_value_opcode(opcode, arg, operands))
                 return false;
