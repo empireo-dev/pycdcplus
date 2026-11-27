@@ -2569,16 +2569,23 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         if (next == Pyc::POP_BLOCK) {
                             const auto branch = curblock;
                             nxscriptpp_checked_block_pop(blocks);
-                            const auto loop = nxscriptpp_checked_block_top(blocks);
+                            const auto owner = nxscriptpp_checked_block_top(blocks);
+                            auto loop = owner;
+                            if (owner->blktype() == ASTBlock::BLK_ELSE && owner->end() == after - 1 &&
+                                blocks.size() > 1) {
+                                blocks.pop();
+                                loop = blocks.top();
+                                blocks.push(owner);
+                            }
                             const bool for_head = loop->blktype() == ASTBlock::BLK_FOR &&
                                 !loop.cast<ASTIterBlock>()->isComprehension() && loop.cast<ASTIterBlock>()->start() == offs;
-                            const bool while_head = loop->blktype() == ASTBlock::BLK_WHILE &&
+                            const bool while_head = owner == loop && loop->blktype() == ASTBlock::BLK_WHILE &&
                                 loop.cast<ASTCondBlock>()->get_loop_start() == offs;
                             if (for_head || while_head) {
                                 stack = stack_hist.top();
                                 stack_hist.pop();
-                                loop->append(branch.cast<ASTNode>());
-                                curblock = loop;
+                                owner->append(branch.cast<ASTNode>());
+                                curblock = owner;
                                 break;
                             }
                             blocks.push(branch);
