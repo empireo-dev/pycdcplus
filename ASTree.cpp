@@ -3302,6 +3302,7 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                                 const auto common = forward_destination(*code, mod, static_cast<int>(destination));
                                 if (suites && stack_hist.size() >= suites && is_conditional_suite(owner) &&
                                     (owner->end() == destination ||
+                                     (owner->end() == end && owner.cast<ASTCondBlock>()->get_join() == destination) ||
                                      (owner->end() >= end && common && forward_destination(*code, mod, owner->end()) == common))) {
                                     // The first backedge ends the inner
                                     // guards. The source-line continue
