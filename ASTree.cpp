@@ -999,16 +999,36 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
         blocks.push(curblock);
     };
     const auto handler_skips_else = [&](int64_t target) {
-        if (curblock->blktype() != ASTBlock::BLK_EXCEPT || blocks.size() < 2 ||
-            !ends_handlers(pos) || target <= pos + 1 || target > code->code()->length())
+        if (!ends_handlers(pos) || target <= pos + 1 || target > code->code()->length())
             return false;
-        const auto handler = curblock;
-        blocks.pop();
-        const auto container = blocks.top().try_cast<ASTContainerBlock>();
-        blocks.push(handler);
-        if (!container || container->hasFinally() || container->end() != pos + 1)
+        auto enclosing = blocks;
+        unsigned suites = 0;
+        while (enclosing.size() > 2 && enclosing.top()->end() == target &&
+               !enclosing.top()->is_value_alternate() &&
+               (is_conditional_suite(enclosing.top()) || enclosing.top()->blktype() == ASTBlock::BLK_ELSE)) {
+            enclosing.pop();
+            ++suites;
+        }
+        if (enclosing.size() < 2 || enclosing.top()->blktype() != ASTBlock::BLK_EXCEPT ||
+            stack_hist.size() <= suites)
             return false;
-        // The normal try exit enters the else suite after END_FINALLY.
+        const auto handler = enclosing.top();
+        enclosing.pop();
+        const auto container = enclosing.top().try_cast<ASTContainerBlock>();
+        if (!container || container->end() != pos + 1 ||
+            (container->hasFinally() && target >= container->finally()))
+            return false;
+        // Finish source suites inside the handler before opening the else
+        // reached by the normal try exit after END_FINALLY.
+        for (unsigned i = 0; i < suites; ++i) {
+            const auto suite = curblock;
+            blocks.pop();
+            stack = stack_hist.top();
+            stack_hist.pop();
+            curblock = blocks.top();
+            if (suite->blktype() != ASTBlock::BLK_ELSE || suite->size() != 0)
+                curblock->append(suite.cast<ASTNode>());
+        }
         handler->setEnd(static_cast<int>(target));
         return true;
     };
