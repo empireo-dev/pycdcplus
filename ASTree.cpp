@@ -1995,6 +1995,8 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                            curblock->blktype() == ASTBlock::BLK_CONTAINER) {
                     // Terminal handlers were already attached at return/raise.
                     const auto container = curblock.cast<ASTContainerBlock>();
+                    if (container->get_shared_exit() >= 0)
+                        container->setEnd(pos);
                     if (continue_protected_body(container))
                         break;
                     if (container->hasExcept() && (container->end() != pos || container->hasFinally())) {
@@ -3182,6 +3184,15 @@ static PycRef<ASTNode> build_code(PycRef<PycCode> code, PycModule* mod,
                         blocks.push(next.cast<ASTBlock>());
                         prev = nil;
                     } else if (prev->blktype() == ASTBlock::BLK_EXCEPT) {
+                        const auto container = nxscriptpp_checked_block_top(blocks).try_cast<ASTContainerBlock>();
+                        if (mod->verCompare(2, 7) == 0 && container && container->get_shared_exit() == offs &&
+                            !source.atEof() && Pyc::ByteToOpcode(2, 7,
+                                static_cast<unsigned char>(code->code()->value()[pos])) == Pyc::END_FINALLY) {
+                            // The jump after this handler closes the try.
+                            // END_FINALLY cannot start another clause.
+                            prev = nil;
+                            continue;
+                        }
                         if (push) {
                             stack_hist.push(stack);
                         }
