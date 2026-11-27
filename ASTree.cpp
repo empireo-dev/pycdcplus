@@ -6714,10 +6714,20 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 ASTFunction::defarg_t kwdefargs = src.cast<ASTFunction>()->kwdefargs();
                 auto da = defargs.cbegin();
                 const auto tuple_parameters = read_tuple_parameters(code_src, mod);
+                // A long run of defaults on one line can put a 255-byte PC
+                // delta in Python 2.7's line table and disable its optimizer.
+                const bool multiline = !isLambda && mod->verCompare(2, 7) == 0 &&
+                    !preserve_offset_gaps && defargs.size() >= 64;
                 int narg = 0;
                 for (int i = 0; i < code_src->argCount(); ++i) {
                     if (narg)
-                        pyc_output << ", ";
+                        pyc_output << ',';
+                    if (multiline) {
+                        pyc_output << '\n';
+                        start_line(cur_indent + 1, pyc_output);
+                    } else if (narg) {
+                        pyc_output << ' ';
+                    }
                     if (!tuple_parameters.empty() && tuple_parameters[narg])
                         print_src(tuple_parameters[narg], mod, pyc_output);
                     else
@@ -6895,10 +6905,10 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             if (tuple->requireParens())
                 pyc_output << "(";
             const bool wrap = mod->verCompare(2, 7) == 0 && !preserve_offset_gaps &&
-                tuple->requireParens() && values.size() >= 6 &&
+                tuple->requireParens() && (values.size() >= 20 || (values.size() >= 6 &&
                 std::count_if(values.begin(), values.end(), [](const auto& value) {
                     return value.type() == ASTNode::NODE_TUPLE || value.type() == ASTNode::NODE_CALL;
-                }) >= 4;
+                }) >= 4));
             bool first = true;
             for (const auto& val : values) {
                 if (!first)
