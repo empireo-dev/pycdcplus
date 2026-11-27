@@ -35,6 +35,7 @@ static bool printDocstringAndGlobals = false;
 
 /* Use this to keep track of whether we need to print a class or module docstring */
 static bool printClassDocstring = true;
+static std::string_view private_class_name;
 
 // shortcut for all top/pop calls
 static PycRef<ASTNode> StackPopTop(FastStack& stack)
@@ -6192,6 +6193,16 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                     if (code_src->flags() & PycCode::CO_COROUTINE)
                         pyc_output << "async ";
                     pyc_output << "def ";
+                    const std::string_view declared = code_src->name()->strValue();
+                    if (mod->verCompare(2, 7) == 0 && dest.type() == ASTNode::NODE_NAME &&
+                        !private_class_name.empty() && declared.size() > 2 &&
+                        declared.substr(0, 2) == "__" && declared.substr(declared.size() - 2) != "__") {
+                        const std::string_view binding = dest.cast<ASTName>()->name()->strValue();
+                        if (binding.size() == 1 + private_class_name.size() + declared.size() &&
+                            binding.front() == '_' && binding.substr(1, private_class_name.size()) == private_class_name &&
+                            binding.substr(1 + private_class_name.size()) == declared)
+                            dest = new ASTName(code_src->name());
+                    }
                     print_src(dest, mod, pyc_output);
                     pyc_output << "(";
                 }
@@ -6273,6 +6284,14 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 printClassDocstring = true;
                 PycRef<ASTNode> code = src.cast<ASTClass>()->code().cast<ASTCall>()
                                        ->func().cast<ASTFunction>()->code();
+                struct RestoreClassName {
+                    std::string_view previous;
+                    ~RestoreClassName() { private_class_name = previous; }
+                } restore{private_class_name};
+                std::string_view class_name = dest.type() == ASTNode::NODE_NAME ?
+                    dest.cast<ASTName>()->name()->strValue() : std::string_view{};
+                const auto start = class_name.find_first_not_of('_');
+                private_class_name = start == std::string_view::npos ? std::string_view{} : class_name.substr(start);
                 print_src(code, mod, pyc_output);
             } else if (src.type() == ASTNode::NODE_IMPORT) {
                 PycRef<ASTImport> import = src.cast<ASTImport>();
