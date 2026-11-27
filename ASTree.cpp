@@ -230,8 +230,12 @@ struct TestedCondition {
 };
 
 static std::vector<TestOperation> compose_test(const std::vector<TestedTerm>& terms,
-                                               size_t first, size_t end, int success, int failure)
+                                               size_t first, size_t end, int success, int failure,
+                                               unsigned& budget)
 {
+    if (!budget)
+        return {};
+    --budget;
     // Each subexpression must leave the region through its own true/false
     // exits. This rejects overlapping paths that cannot be factored.
     for (size_t i = first; i < end; ++i) {
@@ -259,10 +263,10 @@ static std::vector<TestOperation> compose_test(const std::vector<TestedTerm>& te
         for (auto op : {TestOperation::AND, TestOperation::OR}) {
             auto prefix = compose_test(terms, first, split,
                 op == TestOperation::AND ? next : success,
-                op == TestOperation::AND ? failure : next);
+                op == TestOperation::AND ? failure : next, budget);
             if (prefix.empty())
                 continue;
-            auto tail = compose_test(terms, split, end, success, failure);
+            auto tail = compose_test(terms, split, end, success, failure, budget);
             if (!tail.empty()) {
                 prefix.insert(prefix.end(), tail.begin(), tail.end());
                 prefix.push_back({op});
@@ -455,10 +459,30 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
     std::optional<int> loop_head;
     PycRef<ASTBlock> loop;
     bool looked_for_loop = false;
+    const auto find_owning_loop = [&] {
+        if (looked_for_loop) return;
+        looked_for_loop = true;
+        for (auto enclosing = blocks; !enclosing.empty(); enclosing.pop()) {
+            const auto owner = enclosing.top();
+            if (owner->blktype() == ASTBlock::BLK_FOR) {
+                loop = owner;
+                loop_head = owner.cast<ASTIterBlock>()->start();
+                return;
+            }
+            if (owner->blktype() == ASTBlock::BLK_WHILE) {
+                loop = owner;
+                loop_head = owner.cast<ASTCondBlock>()->get_loop_start();
+                return;
+            }
+            if (!is_conditional_suite(owner) && owner->blktype() != ASTBlock::BLK_ELSE)
+                return;
+        }
+    };
     bool looked_for_outer_exit = false;
     std::optional<int> outer_exit;
     std::optional<TestedCondition> prefix;
-    while (condition.terms.size() < 10 && pos < limit && read_next_test(source, mod, pos, term)) {
+    unsigned composition_budget = 4096;
+    while (condition.terms.size() < 16 && pos < limit && read_next_test(source, mod, pos, term)) {
         if (prefix && pos > prefix->failure)
             break;
         condition.terms.push_back(term);
@@ -476,6 +500,16 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
                     for (auto& term : *threaded) {
                         if (term.taken > pos && forward_destination(code, mod, term.taken) == success)
                             term.taken = pos;
+                    }
+                } else if (following == Pyc::JUMP_ABSOLUTE_A && !in_comprehension && condition.terms.size() >= 3) {
+                    find_owning_loop();
+                    if (loop_head && *loop_head < pos && threads_to_loop_head(code, mod, pos, *loop_head)) {
+                        // The compiler may send earlier tests straight to a
+                        // continue instead of entering its single-jump body.
+                        threaded = condition.terms;
+                        for (auto& term : *threaded)
+                            if (term.taken == *loop_head)
+                                term.taken = pos;
                     }
                 }
             }
@@ -497,27 +531,8 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
                 joins_later_test |= next != begin;
                 continue;
             }
-            if ((target <= pos || target > limit) && !looked_for_loop) {
-                looked_for_loop = true;
-                // A test can leave the enclosing arm directly or through a
-                // jump that returns to the active loop head.
-                for (auto enclosing = blocks; !enclosing.empty(); enclosing.pop()) {
-                    const auto owner = enclosing.top();
-                    if (owner->blktype() == ASTBlock::BLK_FOR) {
-                        loop = owner;
-                        loop_head = owner.cast<ASTIterBlock>()->start();
-                        break;
-                    }
-                    if (owner->blktype() == ASTBlock::BLK_WHILE) {
-                        loop = owner;
-                        loop_head = owner.cast<ASTCondBlock>()->get_loop_start();
-                        break;
-                    }
-                    if (owner->blktype() != ASTBlock::BLK_IF && owner->blktype() != ASTBlock::BLK_ELIF &&
-                        owner->blktype() != ASTBlock::BLK_ELSE)
-                        break;
-                }
-            }
+            if (target <= pos || target > limit)
+                find_owning_loop();
             const bool skips_iteration = loop_head && target == *loop_head;
             if (!looked_for_outer_exit && target > limit && limit >= pos + 3 &&
                 !in_comprehension && is_conditional_suite(blocks.top())) {
@@ -552,7 +567,7 @@ static std::optional<TestedCondition> find_test_condition(const PycCode& code, P
         const bool loop_failure = failure && loop_head && *failure == *loop_head;
         if (failure && (joins_later_test || skips_to_body) &&
             (condition.terms.size() >= 3 || loop_failure)) {
-            condition.operations = compose_test(terms, 0, terms.size(), pos, *failure);
+            condition.operations = compose_test(terms, 0, terms.size(), pos, *failure, composition_budget);
             if (!condition.operations.empty() && (joins_later_test || mod->prefer_structured_branch())) {
                 condition.failure = *failure;
                 if (prefix) {
