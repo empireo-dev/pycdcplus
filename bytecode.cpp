@@ -117,7 +117,7 @@ int Pyc::ByteToOpcode(int maj, int min, int opcode)
 }
 
 void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod,
-                 const char* parent_f_string_quote)
+                 const char* parent_f_string_quote, PycString::Format format)
 {
     if (obj == NULL) {
         pyc_output << "<NULL>";
@@ -132,7 +132,7 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
     case PycObject::TYPE_ASCII_INTERNED:
     case PycObject::TYPE_SHORT_ASCII:
     case PycObject::TYPE_SHORT_ASCII_INTERNED:
-        obj.cast<PycString>()->print(pyc_output, mod, false, parent_f_string_quote);
+        obj.cast<PycString>()->print(pyc_output, mod, format, parent_f_string_quote);
         break;
     case PycObject::TYPE_TUPLE:
     case PycObject::TYPE_SMALL_TUPLE:
@@ -141,10 +141,10 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
             PycTuple::value_t values = obj.cast<PycTuple>()->values();
             auto it = values.cbegin();
             if (it != values.cend()) {
-                print_const(pyc_output, *it, mod);
+                print_const(pyc_output, *it, mod, nullptr, format);
                 while (++it != values.cend()) {
                     pyc_output << ", ";
-                    print_const(pyc_output, *it, mod);
+                    print_const(pyc_output, *it, mod, nullptr, format);
                 }
             }
             if (values.size() == 1)
@@ -159,10 +159,10 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
             PycList::value_t values = obj.cast<PycList>()->values();
             auto it = values.cbegin();
             if (it != values.cend()) {
-                print_const(pyc_output, *it, mod);
+                print_const(pyc_output, *it, mod, nullptr, format);
                 while (++it != values.cend()) {
                     pyc_output << ", ";
-                    print_const(pyc_output, *it, mod);
+                    print_const(pyc_output, *it, mod, nullptr, format);
                 }
             }
             pyc_output << "]";
@@ -174,14 +174,14 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
             PycDict::value_t values = obj.cast<PycDict>()->values();
             auto it = values.cbegin();
             if (it != values.cend()) {
-                print_const(pyc_output, std::get<0>(*it), mod);
+                print_const(pyc_output, std::get<0>(*it), mod, nullptr, format);
                 pyc_output << ": ";
-                print_const(pyc_output, std::get<1>(*it), mod);
+                print_const(pyc_output, std::get<1>(*it), mod, nullptr, format);
                 while (++it != values.cend()) {
                     pyc_output << ", ";
-                    print_const(pyc_output, std::get<0>(*it), mod);
+                    print_const(pyc_output, std::get<0>(*it), mod, nullptr, format);
                     pyc_output << ": ";
-                    print_const(pyc_output, std::get<1>(*it), mod);
+                    print_const(pyc_output, std::get<1>(*it), mod, nullptr, format);
                 }
             }
             pyc_output << "}";
@@ -193,10 +193,10 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
             PycSet::value_t values = obj.cast<PycSet>()->values();
             auto it = values.cbegin();
             if (it != values.cend()) {
-                print_const(pyc_output, *it, mod);
+                print_const(pyc_output, *it, mod, nullptr, format);
                 while (++it != values.cend()) {
                     pyc_output << ", ";
-                    print_const(pyc_output, *it, mod);
+                    print_const(pyc_output, *it, mod, nullptr, format);
                 }
             }
             pyc_output << "}";
@@ -208,10 +208,10 @@ void print_const(std::ostream& pyc_output, PycRef<PycObject> obj, PycModule* mod
             PycSet::value_t values = obj.cast<PycSet>()->values();
             auto it = values.cbegin();
             if (it != values.cend()) {
-                print_const(pyc_output, *it, mod);
+                print_const(pyc_output, *it, mod, nullptr, format);
                 while (++it != values.cend()) {
                     pyc_output << ", ";
-                    print_const(pyc_output, *it, mod);
+                    print_const(pyc_output, *it, mod, nullptr, format);
                 }
             }
             pyc_output << "})";

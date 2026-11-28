@@ -2,6 +2,7 @@
 #include "pyc_module.h"
 #include "data.h"
 #include <stdexcept>
+#include <string_view>
 
 static bool check_ascii(const std::string& data)
 {
@@ -56,7 +57,31 @@ bool PycString::isEqual(PycRef<PycObject> obj) const
     return isEqual(strObj->m_value);
 }
 
-void PycString::print(std::ostream &pyc_output, PycModule* mod, bool triple,
+static bool is_utf8(std::string_view value)
+{
+    for (std::size_t i = 0; i < value.size();) {
+        const auto lead = static_cast<unsigned char>(value[i++]);
+        if (lead < 0x80)
+            continue;
+        if (lead < 0xc2 || lead > 0xf4)
+            return false;
+        const unsigned tails = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        if (value.size() - i < tails)
+            return false;
+        const auto second = static_cast<unsigned char>(value[i]);
+        // Reject overlong encodings, surrogates and values above U+10FFFF.
+        if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0) ||
+            (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90))
+            return false;
+        for (unsigned tail = 0; tail < tails; ++tail) {
+            if ((static_cast<unsigned char>(value[i++]) & 0xc0) != 0x80)
+                return false;
+        }
+    }
+    return true;
+}
+
+void PycString::print(std::ostream &pyc_output, PycModule* mod, Format format,
                       const char* parent_f_string_quote)
 {
     char prefix = 0;
@@ -88,6 +113,13 @@ void PycString::print(std::ostream &pyc_output, PycModule* mod, bool triple,
         pyc_output << "''";
         return;
     }
+
+    const bool triple = format == Format::docstring;
+    const bool python27 = mod->verCompare(2, 7) == 0;
+    // Under a UTF-8 source declaration, Python 2.7 preserves the encoded
+    // bytes in a byte literal. Keep escapes for strings with invalid UTF-8.
+    const bool utf8_bytes = python27 && format != Format::disassembly &&
+        (type() == TYPE_STRING || type() == TYPE_INTERNED) && is_utf8(m_value);
 
     // Determine preferred quote style (Emulate Python's method)
     bool useQuotes = false;
@@ -122,7 +154,10 @@ void PycString::print(std::ostream &pyc_output, PycModule* mod, bool triple,
                 else
                     pyc_output << "\\n";
             } else if (ch == '\t') {
-                pyc_output << "\\t";
+                if (python27 && triple)
+                    pyc_output << '\t';
+                else
+                    pyc_output << "\\t";
             } else {
                 formatted_print(pyc_output, "\\x%02x", (ch & 0xFF));
             }
@@ -140,6 +175,8 @@ void PycString::print(std::ostream &pyc_output, PycModule* mod, bool triple,
                         continue;
                     }
                 }
+                pyc_output << ch;
+            } else if (utf8_bytes) {
                 pyc_output << ch;
             } else {
                 formatted_print(pyc_output, "\\x%02x", (ch & 0xFF));

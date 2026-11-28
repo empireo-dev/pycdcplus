@@ -6219,7 +6219,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
             case ASTNode::NODE_OBJECT:
                 // When printing a piece of the f-string, keep the quote style consistent.
                 // This avoids problems when ''' or """ is part of the string.
-                print_const(pyc_output, val.cast<ASTObject>()->object(), mod, F_STRING_QUOTE);
+                print_const(pyc_output, val.cast<ASTObject>()->object(), mod, F_STRING_QUOTE, PycString::Format::source);
                 break;
             default:
                 fprintf(stderr, "Unsupported node type %d in NODE_JOINEDSTR\n", val.type());
@@ -6422,7 +6422,7 @@ void print_src(PycRef<ASTNode> node, PycModule* mod, std::ostream& pyc_output)
                 PycRef<PycCode> code = obj.cast<PycCode>();
                 decompyle(code, mod, pyc_output);
             } else {
-                print_const(pyc_output, obj, mod);
+                print_const(pyc_output, obj, mod, nullptr, PycString::Format::source);
             }
         }
         break;
@@ -6988,7 +6988,7 @@ bool print_docstring(PycRef<PycObject> obj, int indent, PycModule* mod,
     auto doc = obj.try_cast<PycString>();
     if (doc != nullptr) {
         start_line(indent, pyc_output);
-        doc->print(pyc_output, mod, true);
+        doc->print(pyc_output, mod, PycString::Format::docstring);
         pyc_output << "\n";
         return true;
     }

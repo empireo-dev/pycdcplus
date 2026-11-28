@@ -27,7 +27,8 @@ public:
 
     void setValue(std::string str) { m_value = std::move(str); }
 
-    void print(std::ostream& stream, class PycModule* mod, bool triple = false,
+    enum class Format { disassembly, source, docstring };
+    void print(std::ostream& stream, class PycModule* mod, Format format = Format::disassembly,
                const char* parent_f_string_quote = nullptr);
 
 private:

@@ -89,6 +89,8 @@ int main(int argc, char* argv[])
     }
     const char* dispname = strrchr(infile, PATHSEP);
     dispname = (dispname == NULL) ? infile : dispname + 1;
+    if (mod.verCompare(2, 7) == 0)
+        *pyc_output << "# coding: utf-8\n";
     *pyc_output << "# Source Generated with Decompyle++\n";
     formatted_print(*pyc_output, "# File: %s (Python %d.%d%s)\n\n", dispname,
                     mod.majorVer(), mod.minorVer(),

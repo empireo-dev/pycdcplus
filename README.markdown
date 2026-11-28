@@ -42,6 +42,8 @@ The library includes the marshal loader, opcode tables, AST builder and source
 renderer. `PycModule::loadFromData(PycData&)` accepts an in-memory pyc reader;
 `decompyle(module.code(), &module, output_stream)` writes source to a stream.
 Invalid/truncated reads and checked AST block failures throw C++ exceptions.
+When writing Python 2.7 source that contains non-ASCII characters, add a UTF-8
+encoding declaration. The standalone CLI adds this declaration for Python 2.7.
 
 Calls within a process must be serialized. Decompiler state is process-global:
 call `reset_decompiler_state()` before and after each decompilation, including
